@@ -29,6 +29,9 @@ npm run preview    # serve the production build
   redo (with a step dropdown for jumping to any point in history), `F` / *fit* fits the view,
   *layout* auto-arranges the graph.
 - **Top bar** — new / open / save / export JSON, render quality, library panel, layout controls.
+- **rec** (viewport overlay) — captures the canvas to a WebM clip. For graphs with a duration it
+  rewinds to 0 and records exactly one loop; for endless graphs it records until clicked again.
+  Resolution follows the current render quality setting.
 - Saved graphs and the current graph autosave to `localStorage` (`fxlab.current`, `fxlab.saved`).
 - `Export` downloads the graph as `*.fx.json`; `open` / the JSON panel accept it back.
 

@@ -820,6 +820,20 @@ button {
   max-width: 80%;
   word-break: break-word;
 }
+@keyframes recpulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+.btn.rec.on {
+  color: #ff5340;
+  border-color: #ff5340;
+  animation: recpulse 1.2s ease-in-out infinite;
+}
 .ghint {
   position: absolute;
   left: 10px;

@@ -4,7 +4,7 @@ import GraphEditor from './ui/GraphEditor';
 import Viewport from './ui/Viewport';
 import { PRESETS } from './engine/presets';
 import { normalizeGraph } from './engine/graphUtil';
-import type { FxEngine } from './engine/engine';
+import type { FxEngine, RecordingState } from './engine/engine';
 import type { FxGraph, GraphEdge, GraphNode } from './engine/types';
 
 const LS_CUR = 'fxlab.current';
@@ -78,6 +78,7 @@ export default function App() {
   const [jsonErr, setJsonErr] = useState('');
   const [saved, setSaved] = useState<FxGraph[]>(() => readSaved());
   const [toast, setToast] = useState('');
+  const [rec, setRec] = useState<RecordingState>({ recording: false, ms: 0 });
   const engRef = useRef<FxEngine | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const splitRef = useRef<HTMLDivElement>(null);
@@ -102,9 +103,36 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToast(''), 1500);
   }, []);
 
+  const download = (name: string, href: string) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = name;
+    a.click();
+  };
+
+  // the recording finished callback reads the graph name without re-binding to the engine
+  const nameRef = useRef(meta.name);
+  useEffect(() => {
+    nameRef.current = meta.name;
+  }, [meta.name]);
+  const onRec = useCallback(
+    (s: RecordingState) => {
+      setRec(s);
+      if (s.blob) {
+        const base = nameRef.current.replace(/\s+/g, '_').toLowerCase() || 'fxlab';
+        const url = URL.createObjectURL(s.blob);
+        download(`${base}.webm`, url);
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        notify('rendered webm');
+      }
+    },
+    [notify],
+  );
+
   const onEngine = useCallback(
     (e: FxEngine) => {
       engRef.current = e;
+      e.onRecording = onRec;
       if (first.g.camera) e.setCamera(first.g.camera);
       const t = qs.get('t');
       if (t) {
@@ -112,7 +140,7 @@ export default function App() {
         e.setPlaying(false);
       }
     },
-    [first, qs],
+    [first, qs, onRec],
   );
 
   const onGraphChange = useCallback((nodes: GraphNode[], edges: GraphEdge[]) => setParts({ nodes, edges }), []);
@@ -183,12 +211,6 @@ export default function App() {
       notify('storage full');
     }
   };
-  const download = (name: string, href: string) => {
-    const a = document.createElement('a');
-    a.href = href;
-    a.download = name;
-    a.click();
-  };
   const exportJson = () => {
     const blob = new Blob([fmtJson(withCam(fx))], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -235,6 +257,18 @@ export default function App() {
 
   const tools = (
     <>
+      <button
+        className={'btn rec' + (rec.recording ? ' on' : '')}
+        title={fx.duration > 0 ? 'record one loop to webm' : 'record to webm — click again to stop'}
+        onClick={() => {
+          const e = engRef.current;
+          if (!e) return;
+          if (e.recording) e.stopRecording();
+          else if (!e.startRecording(fx.duration > 0 ? fx.duration : 0)) notify('recording unsupported in this browser');
+        }}
+      >
+        {rec.recording ? `● ${(rec.ms / 1000).toFixed(1)}s` : 'rec'}
+      </button>
       <button className="btn" onClick={() => engRef.current && download(`${fx.name.replace(/\s+/g, '_')}.png`, engRef.current.snapshot())}>
         png
       </button>

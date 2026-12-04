@@ -23,6 +23,22 @@ export interface EngineStatus {
   height: number;
 }
 
+/** Emitted while capturing and once more with the finished blob when the capture stops. */
+export interface RecordingState {
+  recording: boolean;
+  /** wall-clock milliseconds captured so far */
+  ms: number;
+  /** set only on the final call when the capture stopped */
+  blob?: Blob;
+}
+
+/** Pick the best supported WebM container/codec for MediaRecorder ('' if the browser gives none). */
+export function pickRecorderMime(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  const candidates = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+  return candidates.find((c) => MediaRecorder.isTypeSupported(c)) ?? '';
+}
+
 type Params = Record<string, ParamValue>;
 
 const GRADE = {
@@ -193,8 +209,10 @@ export class FxEngine {
   playing = true;
   speed = 1;
   quality = 0.7;
+  recording = false;
   onStatus?: (s: EngineStatus) => void;
   onPlayState?: () => void;
+  onRecording?: (s: RecordingState) => void;
 
   private raf = 0;
   private last = 0;
@@ -214,6 +232,12 @@ export class FxEngine {
   private pr = 1;
   private ro?: ResizeObserver;
   private first = true;
+  private recorder: MediaRecorder | null = null;
+  private recChunks: Blob[] = [];
+  private recStart = 0;
+  private recLastEmit = 0;
+  private recFixedMs = 0;
+  private recPrevSpeed = 1;
 
   constructor(readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true });
@@ -299,7 +323,7 @@ export class FxEngine {
       this.raf = requestAnimationFrame(loop);
       const dt = Math.min(0.1, (now - this.last) / 1000);
       this.last = now;
-      this.step(dt);
+      this.step(dt, now);
       this.composer.render();
       this.stats(now, dt);
     };
@@ -375,6 +399,54 @@ export class FxEngine {
   renderFrame(dt = 0) {
     this.step(dt);
     this.composer.render();
+  }
+
+  /* ------------------------------- recording ------------------------------ */
+  /**
+   * Start capturing the canvas to a WebM blob.
+   * @param fixedSeconds when > 0, recording auto-stops after this wall-clock time
+   *   (used to capture exactly one loop: the clock is rewound to 0 and speed forced to 1);
+   *   when 0, capture runs until stopRecording() is called.
+   * @returns false when capture is unsupported or already running
+   */
+  startRecording(fixedSeconds = 0): boolean {
+    if (this.recording || typeof MediaRecorder === 'undefined' || typeof this.canvas.captureStream !== 'function') return false;
+    const mime = pickRecorderMime();
+    const stream = this.canvas.captureStream(60);
+    const px = Math.round(this.w * this.pr) * Math.round(this.h * this.pr);
+    const videoBitsPerSecond = Math.min(40_000_000, Math.max(8_000_000, Math.round(px * 60 * 0.12)));
+    this.recorder = new MediaRecorder(stream, mime ? { mimeType: mime, videoBitsPerSecond } : { videoBitsPerSecond });
+    this.recChunks = [];
+    this.recorder.ondataavailable = (e) => {
+      if (e.data.size) this.recChunks.push(e.data);
+    };
+    this.recorder.onstop = () => {
+      const blob = new Blob(this.recChunks, { type: mime || 'video/webm' });
+      this.recChunks = [];
+      this.recorder = null;
+      this.recording = false;
+      this.speed = this.recPrevSpeed;
+      this.onRecording?.({ recording: false, ms: performance.now() - this.recStart, blob });
+    };
+    // trim ~40ms so the clip ends on the last loop frame instead of catching the wrap-around
+    this.recFixedMs = fixedSeconds > 0 ? Math.max(200, fixedSeconds * 1000 - 40) : 0;
+    this.recPrevSpeed = this.speed;
+    this.speed = 1;
+    if (this.recFixedMs) {
+      this.time = 0;
+      this.playing = true;
+      this.onPlayState?.();
+    }
+    this.recStart = performance.now();
+    this.recLastEmit = 0;
+    this.recorder.start(250);
+    this.recording = true;
+    this.onRecording?.({ recording: true, ms: 0 });
+    return true;
+  }
+
+  stopRecording() {
+    if (this.recording && this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
   }
 
   /* ---------------------------------- graph --------------------------------- */
@@ -557,7 +629,7 @@ export class FxEngine {
   }
 
   /* ------------------------------- per frame ------------------------------- */
-  private step(dt: number) {
+  private step(dt: number, now = performance.now()) {
     const D = this.graph.duration;
     if (this.playing) {
       this.time += dt * this.speed;
@@ -576,6 +648,16 @@ export class FxEngine {
     s.u_age.value = D > 0 ? Math.min(1, t / D) : 0;
     s.u_frame.value = (s.u_frame.value + 1) % 4096;
     (this.grade.uniforms as any).uTime.value = performance.now() / 1000;
+
+    if (this.recording) {
+      const ms = now - this.recStart;
+      if (this.recFixedMs && ms >= this.recFixedMs) {
+        this.stopRecording();
+      } else if (now - this.recLastEmit > 200) {
+        this.recLastEmit = now;
+        this.onRecording?.({ recording: true, ms });
+      }
+    }
 
     this.camera.position.sub(this.lastShake);
     this.controls.update();
@@ -669,6 +751,7 @@ export class FxEngine {
 
   dispose() {
     this.stop();
+    this.stopRecording();
     this.ro?.disconnect();
     if (this.group) {
       this.scene.remove(this.group);
