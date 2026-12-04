@@ -78,6 +78,7 @@ export default function App() {
   const [saved, setSaved] = useState<FxGraph[]>(readSaved);
   const [toast, setToast] = useState('');
   const engRef = useRef<FxEngine | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
   const splitRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -88,7 +89,8 @@ export default function App() {
   const withCam = useCallback((g: FxGraph): FxGraph => ({ ...g, camera: engRef.current?.getCamera() ?? g.camera }), []);
   const notify = useCallback((m: string) => {
     setToast(m);
-    setTimeout(() => setToast(''), 1500);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 1500);
   }, []);
 
   const onEngine = useCallback((e: FxEngine) => {
