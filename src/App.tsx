@@ -4,6 +4,7 @@ import GraphEditor from './ui/GraphEditor';
 import Viewport from './ui/Viewport';
 import { PRESETS } from './engine/presets';
 import { normalizeGraph } from './engine/graphUtil';
+import { decodeFxShare, encodeFxShare } from './engine/share';
 import type { FxEngine, RecordingState } from './engine/engine';
 import type { FxGraph, GraphEdge, GraphNode } from './engine/types';
 
@@ -160,6 +161,29 @@ export default function App() {
     }
   }, []);
 
+  // open a shared graph from the URL hash (#fx=…) — on load and whenever the hash changes
+  const loadHash = useCallback(
+    (quiet: boolean) => {
+      const m = /#fx=([A-Za-z0-9_-]+)/.exec(location.hash);
+      if (!m) return;
+      decodeFxShare(m[1])
+        .then((raw) => {
+          const g = normalizeGraph(raw);
+          if (!g.nodes.length) throw new Error('empty');
+          load(g, null);
+          if (!quiet) notify('loaded shared graph');
+        })
+        .catch(() => notify('bad share link'));
+    },
+    [load, notify],
+  );
+  useEffect(() => {
+    loadHash(false);
+    const onHash = () => loadHash(false);
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [loadHash]);
+
   // autosave
   useEffect(() => {
     const t = setTimeout(() => {
@@ -217,6 +241,79 @@ export default function App() {
     download(`${fx.name.replace(/\s+/g, '_').toLowerCase()}.fx.json`, url);
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
+  const share = useCallback(async () => {
+    const payload = await encodeFxShare(withCam(fx));
+    history.replaceState(null, '', `#fx=${payload}`);
+    const url = location.href;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(url);
+      notify('share link copied');
+    } else {
+      notify('share link in address bar');
+    }
+  }, [withCam, fx, notify]);
+
+  // drag & drop: .fx.json files and share links onto the window
+  const [dragOver, setDragOver] = useState(false);
+  const onDropFile = useCallback(
+    (e: DragEvent) => {
+      e.preventDefault();
+      setDragOver(false);
+      const f = e.dataTransfer?.files?.[0];
+      if (f) {
+        if (!/\.json$/i.test(f.name) && f.type !== 'application/json') {
+          notify('drop a .fx.json file');
+          return;
+        }
+        f.text()
+          .then((t) => {
+            const g = normalizeGraph(JSON.parse(t));
+            if (!g.nodes.length) throw new Error('empty');
+            load(g, null);
+            notify('loaded ' + g.name);
+          })
+          .catch(() => notify('invalid json'));
+        return;
+      }
+      const text = e.dataTransfer?.getData('text/plain') ?? '';
+      const m = /#fx=([A-Za-z0-9_-]+)/.exec(text);
+      if (!m) return;
+      decodeFxShare(m[1])
+        .then((raw) => {
+          const g = normalizeGraph(raw);
+          if (!g.nodes.length) throw new Error('empty');
+          load(g, null);
+          notify('loaded shared graph');
+        })
+        .catch(() => notify('bad share link'));
+    },
+    [load, notify],
+  );
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      const types = e.dataTransfer ? Array.from(e.dataTransfer.types) : [];
+      if (types.includes('Files') || types.includes('text/plain') || types.includes('text/uri-list')) {
+        e.preventDefault();
+        setDragOver(true);
+      }
+    };
+    const leave = (e: DragEvent) => {
+      if (!e.relatedTarget) setDragOver(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (e.defaultPrevented) return;
+      void onDropFile(e);
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
+  }, [onDropFile]);
+
   const openFile = (f: File) => {
     f.text().then((t) => {
       try {
@@ -303,6 +400,9 @@ export default function App() {
         </button>
         <button className="btn" onClick={exportJson}>
           export
+        </button>
+        <button className="btn" title="copy a URL with the graph compressed into the hash" onClick={() => void share()}>
+          share
         </button>
         <input
           ref={fileRef}
@@ -444,6 +544,11 @@ export default function App() {
           </div>
         </div>
       </div>
+      {dragOver && (
+        <div className="dropzone">
+          <div>drop a .fx.json file or a share link</div>
+        </div>
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

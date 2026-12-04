@@ -32,6 +32,9 @@ npm run preview    # serve the production build
 - **rec** (viewport overlay) — captures the canvas to a WebM clip. For graphs with a duration it
   rewinds to 0 and records exactly one loop; for endless graphs it records until clicked again.
   Resolution follows the current render quality setting.
+- **share** — puts the whole graph into the URL hash (`#fx=…`, gzip + base64url) and copies the
+  link. Opening such a link loads the graph directly; you can also drag & drop a `.fx.json` file —
+  or a share link — anywhere onto the window to open it.
 - Saved graphs and the current graph autosave to `localStorage` (`fxlab.current`, `fxlab.saved`).
 - `Export` downloads the graph as `*.fx.json`; `open` / the JSON panel accept it back.
 
