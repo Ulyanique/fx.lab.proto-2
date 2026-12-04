@@ -124,7 +124,9 @@ filled in, incompatible/cyclic edges removed.
 - ESLint uses a flat config (`eslint.config.js`) with `typescript-eslint` and `react-hooks`; the
   strict react-hooks rules (immutability, set-state-in-effect) are enabled.
 - Unit tests (vitest) cover the pure engine utilities — graph normalization, structure signatures,
-  uniform slot packing, SDF-free helpers — run with `npm test` or `npm run test:watch`.
+  uniform slot packing — plus GLSL compile smoke tests: every preset graph and every generator node
+  is run through `compileVolume` / `compileParticles` and checked for valid, junk-free output
+  (no WebGL required). Run with `npm test` or `npm run test:watch`.
 - A ready-to-use GitHub Actions workflow lives at `.github/workflows-updates/ci.yml` — copy it to
   `.github/workflows/ci.yml` to run typecheck → lint → tests → build on every PR (kept out of the
   live workflows directory because the automation token used here can't push workflow files).
