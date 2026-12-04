@@ -112,7 +112,7 @@ export default function Viewport({
             onChange={(e) => {
               const s = parseFloat(e.target.value);
               setSpeed(s);
-              if (eng) eng.speed = s;
+              if (eng) eng.setSpeed(s);
             }}
           >
             {[0.1, 0.25, 0.5, 1, 2].map((s) => (

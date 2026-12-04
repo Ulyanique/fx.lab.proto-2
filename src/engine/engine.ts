@@ -321,6 +321,10 @@ export class FxEngine {
     this.resize();
   }
 
+  setSpeed(v: number) {
+    this.speed = v;
+  }
+
   /* ------------------------------- playback ------------------------------- */
   setPlaying(p: boolean) {
     this.playing = p;

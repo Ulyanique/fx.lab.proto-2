@@ -38,7 +38,7 @@ function vertex(prog: ParticleProgram, shape: string): string {
   const fnum = (id: string) => c.f(id);
   const spark = shape === 'spark';
   const debris = shape === 'debris';
-  let body = '';
+  let body: string;
   if (spark) {
     body = `
   vec3 tail = p - v * ${fnum('stretch')};

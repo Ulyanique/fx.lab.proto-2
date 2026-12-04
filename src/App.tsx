@@ -60,7 +60,7 @@ function blankGraph(): FxGraph {
 
 export default function App() {
   const qs = useMemo(() => new URLSearchParams(location.search), []);
-  const first = useMemo(loadInitial, []);
+  const first = useMemo(() => loadInitial(), []);
   const [initial, setInitial] = useState<FxGraph>(first.g);
   const [loadId, setLoadId] = useState(0);
   const [active, setActive] = useState<string | null>(first.active);
@@ -75,7 +75,7 @@ export default function App() {
   const [jsonText, setJsonText] = useState('');
   const [jsonDirty, setJsonDirty] = useState(false);
   const [jsonErr, setJsonErr] = useState('');
-  const [saved, setSaved] = useState<FxGraph[]>(readSaved);
+  const [saved, setSaved] = useState<FxGraph[]>(() => readSaved());
   const [toast, setToast] = useState('');
   const engRef = useRef<FxEngine | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -132,8 +132,9 @@ export default function App() {
     return () => clearTimeout(t);
   }, [fx, withCam]);
 
-  // json panel sync
+  // json panel sync — keeps the editable draft in step with the graph until the user edits it
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (jsonOpen && !jsonDirty) setJsonText(fmtJson(withCam(fx)));
   }, [fx, jsonOpen, jsonDirty, withCam]);
 
