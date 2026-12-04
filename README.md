@@ -125,7 +125,8 @@ filled in, incompatible/cyclic edges removed.
   strict react-hooks rules (immutability, set-state-in-effect) are enabled.
 - Unit tests (vitest) cover the pure engine utilities — graph normalization, structure signatures,
   uniform slot packing, SDF-free helpers — run with `npm test` or `npm run test:watch`.
-- A ready-to-use GitHub Actions workflow lives in `docs/ci.md` — copy it to
-  `.github/workflows/ci.yml` to run typecheck → lint → tests → build on every PR.
+- A ready-to-use GitHub Actions workflow lives at `.github/workflows-updates/ci.yml` — copy it to
+  `.github/workflows/ci.yml` to run typecheck → lint → tests → build on every PR (kept out of the
+  live workflows directory because the automation token used here can't push workflow files).
 - The engine targets WebGL2 via three.js; a single `FxEngine` instance is kept per canvas in
   `src/engine/engine.ts` and survives React StrictMode remounts.

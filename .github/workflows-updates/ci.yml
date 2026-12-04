@@ -1,12 +1,9 @@
-# Ready-to-use GitHub Actions CI
+# NOTE: this path is intentionally NOT `.github/workflows/`, so GitHub does not treat it as a
+# live workflow (the automation token used in this sandbox lacks the `workflows` permission and
+# cannot push workflow files). To enable CI, copy this file to `.github/workflows/ci.yml`.
+# It runs typecheck -> lint -> unit tests -> build on every PR and on pushes to `main`,
+# and uploads the single-file `dist/index.html` build as an artifact.
 
-> Copy this file to `.github/workflows/ci.yml` to enable it. It is not committed as a live workflow
-> because the automation token used by this sandbox is not granted the `workflows` permission —
-> pushing workflow files from it is rejected by GitHub. Once copied (by any account with write
-> access), CI runs typecheck → lint → unit tests → build on every PR and on pushes to `main`,
-> and uploads the single-file `dist/index.html` build as an artifact.
-
-```yaml
 name: CI
 
 on:
@@ -44,4 +41,3 @@ jobs:
         with:
           name: dist
           path: dist/
-```
