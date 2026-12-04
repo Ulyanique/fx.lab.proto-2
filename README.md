@@ -15,6 +15,8 @@ npm install
 npm run dev        # dev server with HMR
 npm run build      # typecheck + production build (single self-contained HTML file)
 npm run typecheck  # tsc --noEmit only
+npm run lint       # eslint (flat config)
+npm test           # vitest unit tests (engine utilities)
 npm run preview    # serve the production build
 ```
 
@@ -23,8 +25,8 @@ npm run preview    # serve the production build
 - **Left pane** — 3D viewport with the timeline (play/pause, scrub, duration, loop, playback speed)
   and the live HUD (fps, resolution, volume/particle counts, shader compile errors).
 - **Right pane** — the node graph. `SHIFT+A`, double-click or right-click the pane to add nodes,
-  drag from ports to connect, `DEL` removes, `CTRL+D` duplicates, `F` / *fit* fits the view,
-  *layout* auto-arranges the graph.
+  drag from ports to connect, `DEL` removes, `CTRL+D` duplicates, `CTRL+Z` / `CTRL+SHIFT+Z` undo /
+  redo, `F` / *fit* fits the view, *layout* auto-arranges the graph.
 - **Top bar** — new / open / save / export JSON, render quality, library panel, layout controls.
 - Saved graphs and the current graph autosave to `localStorage` (`fxlab.current`, `fxlab.saved`).
 - `Export` downloads the graph as `*.fx.json`; `open` / the JSON panel accept it back.
@@ -109,6 +111,8 @@ filled in, incompatible/cyclic edges removed.
 | `Tab`              | show / hide graph editor                  |
 | `SHIFT+A` / dbl-click | add node (in graph pane)               |
 | `CTRL/CMD+D`       | duplicate selection                       |
+| `CTRL/CMD+Z`       | undo (graph pane)                         |
+| `CTRL/CMD+SHIFT+Z` / `CTRL+Y` | redo (graph pane)              |
 | `F`                | fit view                                  |
 | `DEL` / `BACKSPACE`| delete selection                          |
 
@@ -117,5 +121,11 @@ filled in, incompatible/cyclic edges removed.
 - `vite-plugin-singlefile` inlines JS/CSS into one `dist/index.html` — the production build is a
   single portable file (~1.1 MB).
 - TypeScript is strict; `npm run build` fails on type errors (see `typecheck` script).
+- ESLint uses a flat config (`eslint.config.js`) with `typescript-eslint` and `react-hooks`; the
+  strict react-hooks rules (immutability, set-state-in-effect) are enabled.
+- Unit tests (vitest) cover the pure engine utilities — graph normalization, structure signatures,
+  uniform slot packing, SDF-free helpers — run with `npm test` or `npm run test:watch`.
+- A ready-to-use GitHub Actions workflow lives in `docs/ci.md` — copy it to
+  `.github/workflows/ci.yml` to run typecheck → lint → tests → build on every PR.
 - The engine targets WebGL2 via three.js; a single `FxEngine` instance is kept per canvas in
   `src/engine/engine.ts` and survives React StrictMode remounts.
