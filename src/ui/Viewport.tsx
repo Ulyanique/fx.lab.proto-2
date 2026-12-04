@@ -3,7 +3,13 @@ import { getEngine, type EngineStatus, type FxEngine } from '../engine/engine';
 import type { FxGraph } from '../engine/types';
 
 export default function Viewport({
-  fx, quality, onEngine, onDuration, onLoop, tools, children,
+  fx,
+  quality,
+  onEngine,
+  onDuration,
+  onLoop,
+  tools,
+  children,
 }: {
   fx: FxGraph;
   quality: number;
@@ -67,7 +73,8 @@ export default function Viewport({
         {status ? (
           <>
             <div>
-              {status.fps.toFixed(0)} fps · {status.width}×{status.height} · vol {status.volumes} · fx {status.emitters} · {(status.particles / 1000).toFixed(1)}k prt
+              {status.fps.toFixed(0)} fps · {status.width}×{status.height} · vol {status.volumes} · fx {status.emitters} ·{' '}
+              {(status.particles / 1000).toFixed(1)}k prt
             </div>
             {status.building && <div className="busy">compiling shaders…</div>}
             {status.error && <div className="err">{status.error}</div>}
@@ -79,8 +86,12 @@ export default function Viewport({
       <div className="vp-tools">{tools}</div>
       {children}
       <div className="timeline">
-        <button className="tbtn" title="play / pause (space)" onClick={() => eng?.setPlaying(!eng.playing)}>{playing ? '❚❚' : '▶'}</button>
-        <button className="tbtn" title="restart (R)" onClick={() => eng?.restart()}>↺</button>
+        <button className="tbtn" title="play / pause (space)" onClick={() => eng?.setPlaying(!eng.playing)}>
+          {playing ? '❚❚' : '▶'}
+        </button>
+        <button className="tbtn" title="restart (R)" onClick={() => eng?.restart()}>
+          ↺
+        </button>
         {D > 0 ? (
           <input
             className="scrub"
@@ -97,7 +108,9 @@ export default function Viewport({
         ) : (
           <div style={{ flex: 1, height: 1, background: '#ffffff30' }} />
         )}
-        <span className="time">{fmt(t)} / {D > 0 ? fmt(D) : '∞'}</span>
+        <span className="time">
+          {fmt(t)} / {D > 0 ? fmt(D) : '∞'}
+        </span>
         <label>
           dur
           <input type="number" min={0} step={0.5} value={D} onChange={(e) => onDuration(Math.max(0, parseFloat(e.target.value) || 0))} />
@@ -116,7 +129,9 @@ export default function Viewport({
             }}
           >
             {[0.1, 0.25, 0.5, 1, 2].map((s) => (
-              <option key={s} value={s}>{s}×</option>
+              <option key={s} value={s}>
+                {s}×
+              </option>
             ))}
           </select>
         </label>

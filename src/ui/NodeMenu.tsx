@@ -8,7 +8,14 @@ export default function NodeMenu({ x, y, onPick, onClose }: { x: number; y: numb
 
   const items = useMemo(() => {
     const s = q.trim().toLowerCase();
-    const list = NODE_DEFS.filter((d) => !s || d.label.toLowerCase().includes(s) || d.cat.toLowerCase().includes(s) || d.type.includes(s) || (d.desc ?? '').toLowerCase().includes(s));
+    const list = NODE_DEFS.filter(
+      (d) =>
+        !s ||
+        d.label.toLowerCase().includes(s) ||
+        d.cat.toLowerCase().includes(s) ||
+        d.type.includes(s) ||
+        (d.desc ?? '').toLowerCase().includes(s),
+    );
     return list
       .sort((a, b) => CATEGORIES.indexOf(a.cat) - CATEGORIES.indexOf(b.cat))
       .map((d, i, arr) => ({ def: d, showCat: i === 0 || arr[i - 1].cat !== d.cat }));
@@ -44,9 +51,13 @@ export default function NodeMenu({ x, y, onPick, onClose }: { x: number; y: numb
         onKeyDown={(e) => {
           e.stopPropagation();
           if (e.key === 'Escape') onClose();
-          else if (e.key === 'ArrowDown') { e.preventDefault(); setIdx((i) => Math.min(items.length - 1, i + 1)); }
-          else if (e.key === 'ArrowUp') { e.preventDefault(); setIdx((i) => Math.max(0, i - 1)); }
-          else if (e.key === 'Enter' && items[idx]) onPick(items[idx].def.type);
+          else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setIdx((i) => Math.min(items.length - 1, i + 1));
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setIdx((i) => Math.max(0, i - 1));
+          } else if (e.key === 'Enter' && items[idx]) onPick(items[idx].def.type);
         }}
       />
       <div className="list">

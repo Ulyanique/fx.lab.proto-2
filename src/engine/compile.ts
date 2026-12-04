@@ -3,7 +3,11 @@ import { getDef } from './nodes';
 
 export function hexToLinear(hex: string): Vec3 {
   let h = String(hex || '#000000').replace('#', '');
-  if (h.length === 3) h = h.split('').map((x) => x + x).join('');
+  if (h.length === 3)
+    h = h
+      .split('')
+      .map((x) => x + x)
+      .join('');
   h = h.padEnd(6, '0');
   const n = parseInt(h.slice(0, 6), 16) || 0;
   const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
@@ -189,10 +193,22 @@ export function makeCtx(node: GraphNode, def: NodeDef, fc: FieldCompiler): EmitC
       const posE: string[] = [];
       const colE: string[] = [];
       for (let k = 0; k < n; k++) {
-        posE.push(SlotTable.expr(fc.table.alloc(`${nid}:${param}:p${k}`, nid, (nd) => num((nd.params[param] as RampStop[])?.[k]?.[0], k / Math.max(1, n - 1)))));
+        posE.push(
+          SlotTable.expr(
+            fc.table.alloc(`${nid}:${param}:p${k}`, nid, (nd) => num((nd.params[param] as RampStop[])?.[k]?.[0], k / Math.max(1, n - 1))),
+          ),
+        );
         const cs: string[] = [];
         for (let j = 0; j < 3; j++) {
-          cs.push(SlotTable.expr(fc.table.alloc(`${nid}:${param}:c${k}${j}`, nid, (nd) => hexToLinear((nd.params[param] as RampStop[])?.[k]?.[1] ?? '#000000')[j])));
+          cs.push(
+            SlotTable.expr(
+              fc.table.alloc(
+                `${nid}:${param}:c${k}${j}`,
+                nid,
+                (nd) => hexToLinear((nd.params[param] as RampStop[])?.[k]?.[1] ?? '#000000')[j],
+              ),
+            ),
+          );
         }
         colE.push(`vec3(${cs.join(', ')})`);
       }

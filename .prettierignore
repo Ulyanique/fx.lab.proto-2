@@ -1,0 +1,11 @@
+# dependencies / build output
+node_modules/
+dist/
+
+# generated GLSL golden files must stay byte-exact
+src/engine/__snapshots__/
+
+# never rewrap
+package-lock.json
+README.md
+docs/

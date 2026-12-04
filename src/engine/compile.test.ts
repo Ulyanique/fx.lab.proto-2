@@ -20,11 +20,17 @@ function checkGlsl(code: string, label: string) {
   expect(stripped, `${label}: must not be empty`).toMatch(/\S/);
 }
 
-const node = (id: string, type: string, params: Record<string, unknown> = {}): GraphNode =>
-  ({ id, type, x: 0, y: 0, params }) as GraphNode;
+const node = (id: string, type: string, params: Record<string, unknown> = {}): GraphNode => ({ id, type, x: 0, y: 0, params }) as GraphNode;
 const edge = (from: string, to: string): GraphEdge => ({ from, to });
-const mkGraph = (nodes: GraphNode[], edges: GraphEdge[]): FxGraph =>
-  ({ format: 'fxlab', version: 1, name: 'test', duration: 4, loop: true, nodes, edges });
+const mkGraph = (nodes: GraphNode[], edges: GraphEdge[]): FxGraph => ({
+  format: 'fxlab',
+  version: 1,
+  name: 'test',
+  duration: 4,
+  loop: true,
+  nodes,
+  edges,
+});
 
 /* ------------------------- per-preset smoke tests ------------------------- */
 describe.each(PRESETS.map((p) => [p.id, p] as const))('preset %s', (_id, p) => {
@@ -42,8 +48,14 @@ describe.each(PRESETS.map((p) => [p.id, p] as const))('preset %s', (_id, p) => {
       const to = g.nodes.find((n) => n.id === tn)!;
       expect(from, e.from).toBeDefined();
       expect(to, e.to).toBeDefined();
-      expect(getDef(from.type)!.outputs.some((o) => o.id === fp), e.from).toBe(true);
-      expect(getDef(to.type)!.inputs.some((o) => o.id === tp), e.to).toBe(true);
+      expect(
+        getDef(from.type)!.outputs.some((o) => o.id === fp),
+        e.from,
+      ).toBe(true);
+      expect(
+        getDef(to.type)!.inputs.some((o) => o.id === tp),
+        e.to,
+      ).toBe(true);
     }
   });
 
@@ -103,7 +115,13 @@ describe('compileParticles', () => {
     const rd = node('rd1', 'render', { shape: 'spark' });
     const g = mkGraph(
       [em, gr, tb, dr, gd, rd],
-      [edge('em1.out', 'gr1.in'), edge('gr1.out', 'tb1.in'), edge('tb1.out', 'dr1.in'), edge('dr1.out', 'gd1.in'), edge('gd1.out', 'rd1.in')],
+      [
+        edge('em1.out', 'gr1.in'),
+        edge('gr1.out', 'tb1.in'),
+        edge('tb1.out', 'dr1.in'),
+        edge('dr1.out', 'gd1.in'),
+        edge('gd1.out', 'rd1.in'),
+      ],
     );
     const pg = compileParticles(indexGraph(g), rd)!;
     expect(pg.emitter.id).toBe('em1');
@@ -119,10 +137,7 @@ describe('compileParticles', () => {
     const cw = node('cw1', 'curl');
     const ff = node('ff1', 'fieldforce');
     const rd = node('rd1', 'render');
-    const g = mkGraph(
-      [em, cw, ff, rd],
-      [edge('cw1.v', 'ff1.field'), edge('em1.out', 'ff1.in'), edge('ff1.out', 'rd1.in')],
-    );
+    const g = mkGraph([em, cw, ff, rd], [edge('cw1.v', 'ff1.field'), edge('em1.out', 'ff1.in'), edge('ff1.out', 'rd1.in')]);
     const pg = compileParticles(indexGraph(g), rd)!;
     expect(pg.funcs).toMatch(/vec3 prt_ff\d+\(vec3 P\)/);
     checkGlsl(pg.funcs + pg.emitCode + pg.simCode, 'fieldforce');

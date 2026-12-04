@@ -84,7 +84,15 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const fx = useMemo<FxGraph>(
-    () => ({ format: 'fxlab', version: 1, name: meta.name, duration: meta.duration, loop: meta.loop, nodes: parts.nodes, edges: parts.edges }),
+    () => ({
+      format: 'fxlab',
+      version: 1,
+      name: meta.name,
+      duration: meta.duration,
+      loop: meta.loop,
+      nodes: parts.nodes,
+      edges: parts.edges,
+    }),
     [meta, parts],
   );
   const withCam = useCallback((g: FxGraph): FxGraph => ({ ...g, camera: engRef.current?.getCamera() ?? g.camera }), []);
@@ -94,15 +102,18 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToast(''), 1500);
   }, []);
 
-  const onEngine = useCallback((e: FxEngine) => {
-    engRef.current = e;
-    if (first.g.camera) e.setCamera(first.g.camera);
-    const t = qs.get('t');
-    if (t) {
-      e.seek(Number(t));
-      e.setPlaying(false);
-    }
-  }, [first, qs]);
+  const onEngine = useCallback(
+    (e: FxEngine) => {
+      engRef.current = e;
+      if (first.g.camera) e.setCamera(first.g.camera);
+      const t = qs.get('t');
+      if (t) {
+        e.seek(Number(t));
+        e.setPlaying(false);
+      }
+    },
+    [first, qs],
+  );
 
   const onGraphChange = useCallback((nodes: GraphNode[], edges: GraphEdge[]) => setParts({ nodes, edges }), []);
 
@@ -224,33 +235,78 @@ export default function App() {
 
   const tools = (
     <>
-      <button className="btn" onClick={() => engRef.current && download(`${fx.name.replace(/\s+/g, '_')}.png`, engRef.current.snapshot())}>png</button>
-      <button className={'btn ' + (jsonOpen ? 'on' : '')} onClick={() => setJsonOpen((v) => !v)}>json</button>
+      <button className="btn" onClick={() => engRef.current && download(`${fx.name.replace(/\s+/g, '_')}.png`, engRef.current.snapshot())}>
+        png
+      </button>
+      <button className={'btn ' + (jsonOpen ? 'on' : '')} onClick={() => setJsonOpen((v) => !v)}>
+        json
+      </button>
     </>
   );
 
   return (
     <div className="app">
       <div className="topbar">
-        <div className="brand"><i />FXLAB</div>
-        <input className="nameinput" value={meta.name} spellCheck={false} onChange={(e) => setMeta((m) => ({ ...m, name: e.target.value }))} />
+        <div className="brand">
+          <i />
+          FXLAB
+        </div>
+        <input
+          className="nameinput"
+          value={meta.name}
+          spellCheck={false}
+          onChange={(e) => setMeta((m) => ({ ...m, name: e.target.value }))}
+        />
         <div className="sep" />
-        <button className="btn" onClick={() => load(blankGraph(), null)}>new</button>
-        <button className="btn" onClick={() => fileRef.current?.click()}>open</button>
-        <button className="btn" onClick={save}>save</button>
-        <button className="btn" onClick={exportJson}>export</button>
-        <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) openFile(f); e.target.value = ''; }} />
+        <button className="btn" onClick={() => load(blankGraph(), null)}>
+          new
+        </button>
+        <button className="btn" onClick={() => fileRef.current?.click()}>
+          open
+        </button>
+        <button className="btn" onClick={save}>
+          save
+        </button>
+        <button className="btn" onClick={exportJson}>
+          export
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) openFile(f);
+            e.target.value = '';
+          }}
+        />
         <div className="spacer" />
-        <span style={{ color: 'var(--dim)', letterSpacing: '0.12em', fontSize: 10, textTransform: 'uppercase', marginRight: 6 }}>render</span>
-        <select className="btn" style={{ background: 'transparent' }} value={quality} onChange={(e) => setQuality(parseFloat(e.target.value))}>
+        <span style={{ color: 'var(--dim)', letterSpacing: '0.12em', fontSize: 10, textTransform: 'uppercase', marginRight: 6 }}>
+          render
+        </span>
+        <select
+          className="btn"
+          style={{ background: 'transparent' }}
+          value={quality}
+          onChange={(e) => setQuality(parseFloat(e.target.value))}
+        >
           {[0.4, 0.6, 0.8, 1].map((q) => (
-            <option key={q} value={q} style={{ background: '#101014' }}>{Math.round(q * 100)}%</option>
+            <option key={q} value={q} style={{ background: '#101014' }}>
+              {Math.round(q * 100)}%
+            </option>
           ))}
         </select>
         <div className="sep" />
-        <button className={'btn ' + (showLib ? 'on' : '')} onClick={() => setShowLib((v) => !v)}>library</button>
-        <button className={'btn ' + (showGraph ? 'on' : '')} title="Tab" onClick={() => setShowGraph((v) => !v)}>graph</button>
-        <button className="btn" title="swap layout" onClick={() => setDir((d) => (d === 'col' ? 'row' : 'col'))}>{dir === 'col' ? '▤' : '▥'}</button>
+        <button className={'btn ' + (showLib ? 'on' : '')} onClick={() => setShowLib((v) => !v)}>
+          library
+        </button>
+        <button className={'btn ' + (showGraph ? 'on' : '')} title="Tab" onClick={() => setShowGraph((v) => !v)}>
+          graph
+        </button>
+        <button className="btn" title="swap layout" onClick={() => setDir((d) => (d === 'col' ? 'row' : 'col'))}>
+          {dir === 'col' ? '▤' : '▥'}
+        </button>
       </div>
 
       <div className="main-wrap">
@@ -263,10 +319,16 @@ export default function App() {
                 <small>{p.tag}</small>
               </button>
             ))}
-            <h4>Saved <span>{saved.length}</span></h4>
+            <h4>
+              Saved <span>{saved.length}</span>
+            </h4>
             {saved.length === 0 && <div style={{ padding: '2px 12px', color: 'var(--dim)' }}>—</div>}
             {saved.map((s) => (
-              <button key={s.name} className={'lib-item' + (active === 'saved:' + s.name ? ' act' : '')} onClick={() => load(normalizeGraph(s), 'saved:' + s.name)}>
+              <button
+                key={s.name}
+                className={'lib-item' + (active === 'saved:' + s.name ? ' act' : '')}
+                onClick={() => load(normalizeGraph(s), 'saved:' + s.name)}
+              >
                 {s.name}
                 <small>{s.nodes.length} nodes</small>
                 <span
@@ -277,13 +339,18 @@ export default function App() {
                     localStorage.setItem(LS_SAVED, JSON.stringify(list));
                     setSaved(list);
                   }}
-                >×</span>
+                >
+                  ×
+                </span>
               </button>
             ))}
             <div className="lib-foot">
-              <kbd>space</kbd> play / pause<br />
-              <kbd>r</kbd> restart · <kbd>tab</kbd> graph<br />
-              <kbd>shift+a</kbd> add node<br />
+              <kbd>space</kbd> play / pause
+              <br />
+              <kbd>r</kbd> restart · <kbd>tab</kbd> graph
+              <br />
+              <kbd>shift+a</kbd> add node
+              <br />
               drag: orbit · wheel: zoom · rmb: pan
             </div>
           </div>
@@ -292,35 +359,47 @@ export default function App() {
         <div className="split" ref={splitRef} style={{ flexDirection: dir === 'col' ? 'column' : 'row' }}>
           <div className="pane" style={{ flex: showGraph ? `0 0 ${split * 100}%` : '1 1 auto' }}>
             <ErrorBoundary label="viewport">
-            <Viewport
-              fx={fx}
-              quality={quality}
-              onEngine={onEngine}
-              tools={tools}
-              onDuration={(d) => setMeta((m) => ({ ...m, duration: d }))}
-              onLoop={(l) => setMeta((m) => ({ ...m, loop: l }))}
-            >
-              {jsonOpen && (
-                <div className="jsonpanel">
-                  <header>
-                    <span style={{ flex: 1 }}>effect.json</span>
-                    <button className="btn" onClick={() => { navigator.clipboard?.writeText(jsonText); notify('copied'); }}>copy</button>
-                    <button className="btn" disabled={!jsonDirty} style={{ opacity: jsonDirty ? 1 : 0.35 }} onClick={applyJson}>apply</button>
-                    <button className="btn" onClick={() => setJsonOpen(false)}>×</button>
-                  </header>
-                  <textarea
-                    spellCheck={false}
-                    value={jsonText}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    onChange={(e) => {
-                      setJsonText(e.target.value);
-                      setJsonDirty(true);
-                    }}
-                  />
-                  {jsonErr && <div className="msg">{jsonErr}</div>}
-                </div>
-              )}
-            </Viewport>
+              <Viewport
+                fx={fx}
+                quality={quality}
+                onEngine={onEngine}
+                tools={tools}
+                onDuration={(d) => setMeta((m) => ({ ...m, duration: d }))}
+                onLoop={(l) => setMeta((m) => ({ ...m, loop: l }))}
+              >
+                {jsonOpen && (
+                  <div className="jsonpanel">
+                    <header>
+                      <span style={{ flex: 1 }}>effect.json</span>
+                      <button
+                        className="btn"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(jsonText);
+                          notify('copied');
+                        }}
+                      >
+                        copy
+                      </button>
+                      <button className="btn" disabled={!jsonDirty} style={{ opacity: jsonDirty ? 1 : 0.35 }} onClick={applyJson}>
+                        apply
+                      </button>
+                      <button className="btn" onClick={() => setJsonOpen(false)}>
+                        ×
+                      </button>
+                    </header>
+                    <textarea
+                      spellCheck={false}
+                      value={jsonText}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        setJsonText(e.target.value);
+                        setJsonDirty(true);
+                      }}
+                    />
+                    {jsonErr && <div className="msg">{jsonErr}</div>}
+                  </div>
+                )}
+              </Viewport>
             </ErrorBoundary>
           </div>
           {showGraph && <div className={'divider ' + dir} onPointerDown={dividerDown} />}

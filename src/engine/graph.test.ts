@@ -29,11 +29,7 @@ describe('normalizeGraph', () => {
   it('drops unknown node types, duplicate ids and junk params', () => {
     const g = normalizeGraph({
       name: 'T',
-      nodes: [
-        node('a', 'math', { op: 'add', junk: 1 }),
-        node('b', 'nope'),
-        node('a', 'time'),
-      ],
+      nodes: [node('a', 'math', { op: 'add', junk: 1 }), node('b', 'nope'), node('a', 'time')],
       edges: [],
     });
     expect(g.nodes.map((n) => n.id)).toEqual(['a']);
@@ -89,7 +85,16 @@ describe('wouldCycle', () => {
   it('detects direct and transitive cycles', () => {
     expect(wouldCycle([], 'a', 'b')).toBe(false);
     expect(wouldCycle([{ source: 'b', target: 'a' }], 'a', 'b')).toBe(true);
-    expect(wouldCycle([{ source: 'b', target: 'c' }, { source: 'c', target: 'a' }], 'a', 'b')).toBe(true);
+    expect(
+      wouldCycle(
+        [
+          { source: 'b', target: 'c' },
+          { source: 'c', target: 'a' },
+        ],
+        'a',
+        'b',
+      ),
+    ).toBe(true);
     expect(wouldCycle([{ source: 'b', target: 'c' }], 'a', 'b')).toBe(false);
   });
 });
