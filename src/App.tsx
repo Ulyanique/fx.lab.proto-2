@@ -1,136 +1,329 @@
-import { useEffect, useRef, useState } from 'react';
-import { defaultParams } from './engine/defs';
-import { PRESETS, clone } from './engine/presets';
-import type { Graph } from './engine/types';
-import { useStore } from './store';
-import { NodeEditor } from './ui/NodeEditor';
-import { Viewport } from './ui/Viewport';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import GraphEditor from './ui/GraphEditor';
+import Viewport from './ui/Viewport';
+import { PRESETS } from './engine/presets';
+import { normalizeGraph } from './engine/graphUtil';
+import type { FxEngine } from './engine/engine';
+import type { FxGraph, GraphEdge, GraphNode } from './engine/types';
 
-function download(name: string, text: string) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+const LS_CUR = 'fxlab.current';
+const LS_SAVED = 'fxlab.saved';
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+function fmtJson(g: FxGraph): string {
+  return JSON.stringify(g, null, 1).replace(/\[\s*([^[\]{}]*?)\s*\]/g, (_m, inner: string) => '[' + inner.replace(/\s*\n\s*/g, ' ') + ']');
 }
 
-function JsonModal({ onClose }: { onClose: () => void }) {
-  const graph = useStore((s) => s.graph);
-  const [text, setText] = useState(() => JSON.stringify(graph, null, 1));
-  const [err, setErr] = useState('');
-  return (
-    <div className="fx-modal" onPointerDown={onClose}>
-      <div className="fx-modal-box" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="fx-modal-head">
-          <span>EFFECT JSON</span>
-          <span className="fx-err">{err}</span>
-          <button onClick={() => navigator.clipboard?.writeText(text)}>COPY</button>
-          <button
-            onClick={() => {
-              try {
-                useStore.getState().loadGraph(JSON.parse(text));
-                onClose();
-              } catch (e) {
-                setErr('invalid JSON');
-              }
-            }}
-          >APPLY</button>
-          <button onClick={onClose}>✕</button>
-        </div>
-        <textarea value={text} spellCheck={false} onChange={(e) => { setText(e.target.value); setErr(''); }} />
-      </div>
-    </div>
-  );
+function readSaved(): FxGraph[] {
+  try {
+    const arr = JSON.parse(localStorage.getItem(LS_SAVED) || '[]');
+    return Array.isArray(arr) ? arr.map((g) => normalizeGraph(g)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadInitial(): { g: FxGraph; active: string | null } {
+  const q = new URLSearchParams(location.search);
+  const id = q.get('fx');
+  if (id) {
+    const p = PRESETS.find((x) => x.id === id);
+    if (p) return { g: p.build(), active: p.id };
+  }
+  try {
+    const raw = localStorage.getItem(LS_CUR);
+    if (raw) {
+      const g = normalizeGraph(JSON.parse(raw));
+      if (g.nodes.length) return { g, active: null };
+    }
+  } catch {
+    /* ignore */
+  }
+  return { g: PRESETS[0].build(), active: PRESETS[0].id };
+}
+
+function blankGraph(): FxGraph {
+  return normalizeGraph({
+    name: 'Untitled',
+    duration: 6,
+    loop: true,
+    camera: { pos: [7, 3.6, 10], target: [0, 2.4, 0], fov: 34 },
+    nodes: [
+      { id: 'volume1', type: 'volume', x: 0, y: 0, params: { center: [0, 3, 0], size: [8, 8, 8], steps: 64 } },
+      { id: 'env1', type: 'env', x: 260, y: 0, params: {} },
+      { id: 'post1', type: 'post', x: 520, y: 0, params: {} },
+    ],
+    edges: [],
+  });
 }
 
 export default function App() {
-  const graph = useStore((s) => s.graph);
-  const playing = useStore((s) => s.playing);
-  const library = useStore((s) => s.library);
-  const [json, setJson] = useState(false);
-  const [split, setSplit] = useState(46);
-  const file = useRef<HTMLInputElement>(null);
-  const main = useRef<HTMLDivElement>(null);
+  const qs = useMemo(() => new URLSearchParams(location.search), []);
+  const first = useMemo(loadInitial, []);
+  const [initial, setInitial] = useState<FxGraph>(first.g);
+  const [loadId, setLoadId] = useState(0);
+  const [active, setActive] = useState<string | null>(first.active);
+  const [meta, setMeta] = useState({ name: first.g.name, duration: first.g.duration, loop: first.g.loop });
+  const [parts, setParts] = useState<{ nodes: GraphNode[]; edges: GraphEdge[] }>({ nodes: first.g.nodes, edges: first.g.edges });
+  const [quality, setQuality] = useState(Number(qs.get('q') ?? 0.6));
+  const [showGraph, setShowGraph] = useState(true);
+  const [showLib, setShowLib] = useState(qs.get('lib') !== '0');
+  const [dir, setDir] = useState<'col' | 'row'>(qs.get('dir') === 'row' ? 'row' : 'col');
+  const [split, setSplit] = useState(Number(qs.get('split') ?? 0.56));
+  const [jsonOpen, setJsonOpen] = useState(false);
+  const [jsonText, setJsonText] = useState('');
+  const [jsonDirty, setJsonDirty] = useState(false);
+  const [jsonErr, setJsonErr] = useState('');
+  const [saved, setSaved] = useState<FxGraph[]>(readSaved);
+  const [toast, setToast] = useState('');
+  const engRef = useRef<FxEngine | null>(null);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
+  const fx = useMemo<FxGraph>(
+    () => ({ format: 'fxlab', version: 1, name: meta.name, duration: meta.duration, loop: meta.loop, nodes: parts.nodes, edges: parts.edges }),
+    [meta, parts],
+  );
+  const withCam = useCallback((g: FxGraph): FxGraph => ({ ...g, camera: engRef.current?.getCamera() ?? g.camera }), []);
+  const notify = useCallback((m: string) => {
+    setToast(m);
+    setTimeout(() => setToast(''), 1500);
+  }, []);
+
+  const onEngine = useCallback((e: FxEngine) => {
+    engRef.current = e;
+    if (first.g.camera) e.setCamera(first.g.camera);
+    const t = qs.get('t');
+    if (t) {
+      e.seek(Number(t));
+      e.setPlaying(false);
+    }
+  }, [first, qs]);
+
+  const onGraphChange = useCallback((nodes: GraphNode[], edges: GraphEdge[]) => setParts({ nodes, edges }), []);
+
+  const load = useCallback((g: FxGraph, act: string | null) => {
+    setInitial(g);
+    setLoadId((i) => i + 1);
+    setMeta({ name: g.name, duration: g.duration, loop: g.loop });
+    setParts({ nodes: g.nodes, edges: g.edges });
+    setActive(act);
+    setJsonDirty(false);
+    setJsonErr('');
+    const e = engRef.current;
+    if (e) {
+      if (g.camera) e.setCamera(g.camera);
+      e.restart();
+    }
+  }, []);
+
+  // autosave
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(LS_CUR, JSON.stringify(withCam(fx)));
+      } catch {
+        /* ignore */
+      }
+    }, 700);
+    return () => clearTimeout(t);
+  }, [fx, withCam]);
+
+  // json panel sync
+  useEffect(() => {
+    if (jsonOpen && !jsonDirty) setJsonText(fmtJson(withCam(fx)));
+  }, [fx, jsonOpen, jsonDirty, withCam]);
+
+  // hotkeys
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(t.tagName)) return;
-      if (e.code === 'Space') { e.preventDefault(); const s = useStore.getState(); s.setPlaying(!s.playing); }
+      const el = e.target as HTMLElement;
+      if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const eng = engRef.current;
+      if (e.code === 'Space' && eng) {
+        e.preventDefault();
+        eng.setPlaying(!eng.playing);
+      } else if (e.key.toLowerCase() === 'r' && !e.shiftKey && eng) {
+        eng.restart();
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        setShowGraph((v) => !v);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const load = (g: Graph) => useStore.getState().loadGraph(clone(g));
+  const save = () => {
+    const g = withCam(fx);
+    const list = [...saved.filter((s) => s.name !== g.name), g];
+    try {
+      localStorage.setItem(LS_SAVED, JSON.stringify(list));
+      setSaved(list);
+      setActive('saved:' + g.name);
+      notify('saved to library');
+    } catch {
+      notify('storage full');
+    }
+  };
+  const download = (name: string, href: string) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = name;
+    a.click();
+  };
+  const exportJson = () => {
+    const blob = new Blob([fmtJson(withCam(fx))], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    download(`${fx.name.replace(/\s+/g, '_').toLowerCase()}.fx.json`, url);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+  const openFile = (f: File) => {
+    f.text().then((t) => {
+      try {
+        const g = normalizeGraph(JSON.parse(t));
+        if (!g.nodes.length) throw new Error('empty');
+        load(g, null);
+        notify('loaded ' + g.name);
+      } catch {
+        notify('invalid json');
+      }
+    });
+  };
+  const applyJson = () => {
+    try {
+      const g = normalizeGraph(JSON.parse(jsonText));
+      load(g, null);
+      setJsonDirty(false);
+      setJsonErr('');
+    } catch (e: any) {
+      setJsonErr(String(e?.message ?? e));
+    }
+  };
 
-  const startSplit = (e: React.PointerEvent) => {
+  const dividerDown = (e: React.PointerEvent) => {
     e.preventDefault();
-    const mv = (ev: PointerEvent) => {
-      const r = main.current!.getBoundingClientRect();
-      setSplit(Math.max(18, Math.min(80, ((ev.clientX - r.left) / r.width) * 100)));
+    const move = (ev: PointerEvent) => {
+      const r = splitRef.current!.getBoundingClientRect();
+      const f = dir === 'col' ? (ev.clientY - r.top) / r.height : (ev.clientX - r.left) / r.width;
+      setSplit(clamp(f, 0.15, 0.85));
     };
-    const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
-    window.addEventListener('pointermove', mv);
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+    };
+    window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
   };
 
-  const saved = Object.keys(library);
+  const tools = (
+    <>
+      <button className="btn" onClick={() => engRef.current && download(`${fx.name.replace(/\s+/g, '_')}.png`, engRef.current.snapshot())}>png</button>
+      <button className={'btn ' + (jsonOpen ? 'on' : '')} onClick={() => setJsonOpen((v) => !v)}>json</button>
+    </>
+  );
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#070707] text-[#bdbdbd]">
-      <header className="fx-top">
-        <span className="fx-logo">FXLAB</span>
-        <input className="fx-name" value={graph.name} spellCheck={false} onChange={(e) => useStore.getState().rename(e.target.value)} />
-        <select
-          className="fx-presets"
-          value=""
-          onChange={(e) => {
-            const v = e.target.value;
-            if (PRESETS[v]) load(PRESETS[v]);
-            else if (library[v]) load(library[v]);
-          }}
-        >
-          <option value="">PRESETS</option>
-          <optgroup label="Built-in">
-            {Object.keys(PRESETS).map((k) => <option key={k} value={k}>{k}</option>)}
-          </optgroup>
-          {saved.length > 0 && (
-            <optgroup label="Saved">
-              {saved.map((k) => <option key={k} value={k}>{k}</option>)}
-            </optgroup>
-          )}
+    <div className="app">
+      <div className="topbar">
+        <div className="brand"><i />FXLAB</div>
+        <input className="nameinput" value={meta.name} spellCheck={false} onChange={(e) => setMeta((m) => ({ ...m, name: e.target.value }))} />
+        <div className="sep" />
+        <button className="btn" onClick={() => load(blankGraph(), null)}>new</button>
+        <button className="btn" onClick={() => fileRef.current?.click()}>open</button>
+        <button className="btn" onClick={save}>save</button>
+        <button className="btn" onClick={exportJson}>export</button>
+        <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) openFile(f); e.target.value = ''; }} />
+        <div className="spacer" />
+        <span style={{ color: 'var(--dim)', letterSpacing: '0.12em', fontSize: 10, textTransform: 'uppercase', marginRight: 6 }}>render</span>
+        <select className="btn" style={{ background: 'transparent' }} value={quality} onChange={(e) => setQuality(parseFloat(e.target.value))}>
+          {[0.4, 0.6, 0.8, 1].map((q) => (
+            <option key={q} value={q} style={{ background: '#101014' }}>{Math.round(q * 100)}%</option>
+          ))}
         </select>
-        <button onClick={() => load({ version: 1, name: 'Untitled', links: [], nodes: [{ id: 'out', type: 'output', x: 0, y: 0, params: defaultParams('output') }] })}>NEW</button>
-        <button onClick={() => useStore.getState().saveToLibrary()}>SAVE</button>
-        {library[graph.name] && <button onClick={() => useStore.getState().deleteFromLibrary(graph.name)}>DEL</button>}
-        <button onClick={() => download((graph.name || 'effect') + '.fx.json', JSON.stringify(graph, null, 1))}>EXPORT</button>
-        <button onClick={() => file.current?.click()}>IMPORT</button>
-        <button onClick={() => setJson(true)}>JSON</button>
-        <input
-          ref={file} type="file" accept=".json,application/json" hidden
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (!f) return;
-            try { useStore.getState().loadGraph(JSON.parse(await f.text())); } catch { alert('Invalid effect file'); }
-          }}
-        />
-        <span className="flex-1" />
-        <button onClick={() => useStore.getState().undo()}>UNDO</button>
-        <button onClick={() => useStore.getState().setPlaying(!playing)}>{playing ? 'PAUSE' : 'PLAY'}</button>
-        <button onClick={() => useStore.getState().restart()}>RESTART</button>
-      </header>
-      <div ref={main} className="flex min-h-0 flex-1 flex-col md:flex-row">
-        <div className="fx-vp h-[45%] w-full md:h-full md:w-[var(--vw)]" style={{ ['--vw' as string]: split + '%' }}>
-          <Viewport />
-        </div>
-        <div className="fx-split hidden md:block" onPointerDown={startSplit} />
-        <div className="relative flex min-h-0 min-w-0 flex-1">
-          <NodeEditor />
+        <div className="sep" />
+        <button className={'btn ' + (showLib ? 'on' : '')} onClick={() => setShowLib((v) => !v)}>library</button>
+        <button className={'btn ' + (showGraph ? 'on' : '')} title="Tab" onClick={() => setShowGraph((v) => !v)}>graph</button>
+        <button className="btn" title="swap layout" onClick={() => setDir((d) => (d === 'col' ? 'row' : 'col'))}>{dir === 'col' ? '▤' : '▥'}</button>
+      </div>
+
+      <div className="main-wrap">
+        {showLib && (
+          <div className="lib">
+            <h4>Library</h4>
+            {PRESETS.map((p) => (
+              <button key={p.id} className={'lib-item' + (active === p.id ? ' act' : '')} onClick={() => load(p.build(), p.id)}>
+                {p.name}
+                <small>{p.tag}</small>
+              </button>
+            ))}
+            <h4>Saved <span>{saved.length}</span></h4>
+            {saved.length === 0 && <div style={{ padding: '2px 12px', color: 'var(--dim)' }}>—</div>}
+            {saved.map((s) => (
+              <button key={s.name} className={'lib-item' + (active === 'saved:' + s.name ? ' act' : '')} onClick={() => load(normalizeGraph(s), 'saved:' + s.name)}>
+                {s.name}
+                <small>{s.nodes.length} nodes</small>
+                <span
+                  className="del"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const list = saved.filter((x) => x.name !== s.name);
+                    localStorage.setItem(LS_SAVED, JSON.stringify(list));
+                    setSaved(list);
+                  }}
+                >×</span>
+              </button>
+            ))}
+            <div className="lib-foot">
+              <kbd>space</kbd> play / pause<br />
+              <kbd>r</kbd> restart · <kbd>tab</kbd> graph<br />
+              <kbd>shift+a</kbd> add node<br />
+              drag: orbit · wheel: zoom · rmb: pan
+            </div>
+          </div>
+        )}
+
+        <div className="split" ref={splitRef} style={{ flexDirection: dir === 'col' ? 'column' : 'row' }}>
+          <div className="pane" style={{ flex: showGraph ? `0 0 ${split * 100}%` : '1 1 auto' }}>
+            <Viewport
+              fx={fx}
+              quality={quality}
+              onEngine={onEngine}
+              tools={tools}
+              onDuration={(d) => setMeta((m) => ({ ...m, duration: d }))}
+              onLoop={(l) => setMeta((m) => ({ ...m, loop: l }))}
+            >
+              {jsonOpen && (
+                <div className="jsonpanel">
+                  <header>
+                    <span style={{ flex: 1 }}>effect.json</span>
+                    <button className="btn" onClick={() => { navigator.clipboard?.writeText(jsonText); notify('copied'); }}>copy</button>
+                    <button className="btn" disabled={!jsonDirty} style={{ opacity: jsonDirty ? 1 : 0.35 }} onClick={applyJson}>apply</button>
+                    <button className="btn" onClick={() => setJsonOpen(false)}>×</button>
+                  </header>
+                  <textarea
+                    spellCheck={false}
+                    value={jsonText}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    onChange={(e) => {
+                      setJsonText(e.target.value);
+                      setJsonDirty(true);
+                    }}
+                  />
+                  {jsonErr && <div className="msg">{jsonErr}</div>}
+                </div>
+              )}
+            </Viewport>
+          </div>
+          {showGraph && <div className={'divider ' + dir} onPointerDown={dividerDown} />}
+          <div className="pane" style={{ flex: 1, display: showGraph ? 'block' : 'none', background: 'var(--bg)' }}>
+            <GraphEditor key={loadId} initial={initial} onChange={onGraphChange} />
+          </div>
         </div>
       </div>
-      {json && <JsonModal onClose={() => setJson(false)} />}
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }

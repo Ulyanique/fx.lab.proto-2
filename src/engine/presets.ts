@@ -1,302 +1,309 @@
-import { defaultParams } from './defs';
-import type { GLink, GNode, Graph, ParamValue, RampStop } from './types';
+import type { CameraState, FxGraph, GraphEdge, GraphNode, ParamValue, RampStop } from './types';
+import { defaultParams } from './nodes';
+import { autoLayout, newNodeId, normalizeGraph } from './graphUtil';
 
-type P = Record<string, ParamValue>;
-type Item = [string, string, P?];
-interface Row { y: number; items: Item[] }
-interface Extra { id: string; type: string; x: number; y: number; params?: P }
-
-function build(name: string, rows: Row[], extra: Extra[], links: [string, string, string?][], out: P): Graph {
-  const nodes: GNode[] = [];
-  const gl: GLink[] = [];
-  let n = 0, maxX = 0;
-  const link = (f: string, t: string, port = 'in') => gl.push({ id: 'l' + n++, from: f, to: t, port });
-  for (const row of rows) {
-    row.items.forEach(([id, type, params], i) => {
-      nodes.push({ id, type, x: i * 230, y: row.y, params: { ...defaultParams(type), ...params }, collapsed: true });
-      if (i > 0) link(row.items[i - 1][0], id);
-      maxX = Math.max(maxX, i * 230);
-    });
-    const last = row.items[row.items.length - 1];
-    if (last[1] === 'render') link(last[0], 'out');
+class B {
+  nodes: GraphNode[] = [];
+  edges: GraphEdge[] = [];
+  n(type: string, params: Record<string, ParamValue> = {}, id?: string): string {
+    const nid = id ?? newNodeId(this.nodes.map((n) => n.id), type);
+    this.nodes.push({ id: nid, type, x: 0, y: 0, params: { ...defaultParams(type), ...params } });
+    return nid;
   }
-  for (const e of extra) {
-    nodes.push({ id: e.id, type: e.type, x: e.x, y: e.y, params: { ...defaultParams(e.type), ...e.params } });
-    if (e.type === 'light') link(e.id, 'out');
+  l(from: string, port: string, to: string, tport: string) {
+    this.edges.push({ from: `${from}.${port}`, to: `${to}.${tport}` });
   }
-  nodes.push({ id: 'out', type: 'output', x: maxX + 270, y: 0, params: { ...defaultParams('output'), ...out }, collapsed: true });
-  for (const [f, t, port] of links) link(f, t, port);
-  return { version: 1, name, nodes, links: gl };
+  chain(ids: string[]) {
+    for (let i = 0; i < ids.length - 1; i++) this.l(ids[i], 'out', ids[i + 1], 'in');
+  }
+  build(name: string, duration: number, loop: boolean, camera: CameraState): FxGraph {
+    const g = normalizeGraph({ name, duration, loop, camera, nodes: this.nodes, edges: this.edges });
+    return autoLayout(g);
+  }
 }
 
-const rp = (...s: [number, string][]): RampStop[] => s.map(([p, c]) => ({ p, c }));
-const FIRE = rp([0, '#140100'], [0.2, '#6a1202'], [0.4, '#d4480a'], [0.65, '#ff9a2e'], [0.85, '#ffd88a'], [1, '#fff3d6']);
-const SMOKE_DARK = rp([0, '#0d0c0b'], [0.3, '#2b2825'], [0.7, '#4d4a46'], [1, '#6e6c69']);
-const SMOKE_MID = rp([0, '#1a1917'], [0.3, '#3d3a37'], [0.7, '#77746f'], [1, '#a4a29e']);
-const SPARK = rp([0, '#240200'], [0.25, '#ff2a00'], [0.6, '#ff9230'], [1, '#fff1c4']);
-const DUST = rp([0, '#6b5d4c'], [1, '#9a8b77']);
-const FLASH = rp([0, '#fff8ea'], [0.4, '#ffc27a'], [1, '#ff6d24']);
-const BLUE = rp([0, '#05103a'], [0.3, '#1a55ff'], [0.65, '#6ac6ff'], [1, '#e8fbff']);
-const ROCK = rp([0, '#3a332c'], [1, '#1c1815']);
+const ramp = (...s: [number, string][]): RampStop[] => s;
 
-const smokeRender = (o: P = {}): P => ({
-  type: 'Smoke', ramp: SMOKE_DARK, rampSrc: 'Age', intensity: 1, hdr: 0, opacity: 0.85, additive: 0, fadeIn: 0.05, fadeOut: 0.5,
-  erode: 0.55, detail: 1.1, warp: 0.6, scale: 1, lit: 1, emissive: 0, soft: 0.3, order: 0, ...o,
-});
-const fireRender = (o: P = {}): P => ({
-  type: 'Fire', ramp: FIRE, rampSrc: 'Heat', intensity: 0.9, hdr: 0.8, opacity: 1, additive: 0.9, fadeIn: 0.08, fadeOut: 0.55,
-  erode: 0.5, detail: 1.0, warp: 0.55, scale: 1, soft: 0.12, order: 3, ...o,
-});
-const sparkRender = (o: P = {}): P => ({
-  type: 'Spark', ramp: SPARK, rampSrc: 'Heat', intensity: 6, hdr: 2, opacity: 1, additive: 1, fadeIn: 0.02, fadeOut: 0.35, stretch: 0.05, soft: 0, order: 4, ...o,
-});
+/* ----------------------------------------------------------------------- */
+function explosion(): FxGraph {
+  const b = new B();
+  const fb = b.n('fireball', { center: [0, 1, 0], radius: 3, grow: 1.5, rise: 3.2, turbulence: 1, detail: 1.7, burn: 1.5, soot: 0.9, seed: 3 });
+  const vol = b.n('volume', {
+    center: [0, 5, 0], size: [15, 13, 15], extinction: 3.2, emissive: 13, tempMin: 1100, tempMax: 3700, anisotropy: 0.4, shadow: 1, ambient: 1, fireLight: 1.2, steps: 72, lightSteps: 4,
+    albedo: '#4a443d',
+  });
+  b.l(fb, 'dens', vol, 'density');
+  b.l(fb, 'heat', vol, 'heat');
 
-const campfire = build('Campfire',
-  [
-    { y: 0, items: [
-      ['fe', 'emitter', { shape: 'Disc', size: 0.2, py: 0.08, rate: 420, life: 1.3, lifeVar: 0.35, dirMode: 'Up', speed: 0.9, speedVar: 0.5, spread: 10, psize: 0.32, psizeVar: 0.4, temp: 0.95, tempVar: 0.25, cooling: 0.55, randRot: 0.12, max: 3000 }],
-      ['ft', 'turbulence', { strength: 2.0, scale: 1.6, speed: 1.4, detail: 0.6, ageBias: 0.4 }],
-      ['fb', 'buoyancy', { lift: 4.5, base: 1.0 }],
-      ['fd', 'drag', { amount: 0.9 }],
-      ['fs', 'size', { start: 1, end: 0.25, curve: 0.9 }],
-      ['fr', 'render', fireRender({ intensity: 0.8, hdr: 0.8, additive: 0.92, fadeIn: 0.1, erode: 0.5 })],
-    ] },
-    { y: 50, items: [
-      ['se', 'emitter', { shape: 'Disc', size: 0.18, py: 1.0, rate: 16, life: 5.5, lifeVar: 0.3, speed: 0.5, speedVar: 0.4, spread: 12, psize: 0.45, psizeVar: 0.4, temp: 0.15, tempVar: 0, cooling: 0.6, spin: 0.25, max: 600 }],
-      ['st', 'turbulence', { strength: 1.2, scale: 0.55, speed: 0.15, detail: 0.5, ageBias: 0.8 }],
-      ['sb', 'buoyancy', { lift: 1.5, base: 0.35 }],
-      ['sd', 'drag', { amount: 0.45 }],
-      ['sw', 'wind', { wx: 0.5, wy: 0, wz: 0.15, gust: 0.6, gustFreq: 0.25, influence: 0.6 }],
-      ['ss', 'size', { start: 0.7, end: 3.3, curve: 0.65 }],
-      ['sr', 'render', smokeRender({ opacity: 0.5, fadeIn: 0.18, fadeOut: 0.6, soft: 0.4, order: -1 })],
-    ] },
-    { y: 100, items: [
-      ['ee', 'emitter', { shape: 'Disc', size: 0.25, py: 0.2, rate: 14, life: 3.5, lifeVar: 0.5, speed: 1.1, speedVar: 0.8, spread: 40, psize: 0.025, psizeVar: 0.5, temp: 1, tempVar: 0.2, cooling: 0.35, max: 500 }],
-      ['et', 'turbulence', { strength: 3.5, scale: 1, speed: 0.5, detail: 0.4 }],
-      ['eb', 'buoyancy', { lift: 1.8, base: 0.3 }],
-      ['ed', 'drag', { amount: 0.5 }],
-      ['er', 'render', sparkRender({ intensity: 5, stretch: 0.04 })],
-    ] },
-    { y: 150, items: [
-      ['ge', 'emitter', { shape: 'Point', py: 0.55, rate: 6, life: 1.4, speed: 0, psize: 1.7, psizeVar: 0.1, temp: 0.6, cooling: 0.3, randRot: 0, max: 50 }],
-      ['gr', 'render', { type: 'Glow', ramp: rp([0, '#ff7a22'], [1, '#ff4a08']), rampSrc: 'Age', intensity: 0.25, hdr: 0, additive: 1, fadeIn: 0.4, fadeOut: 0.5, soft: 0.7 }],
-    ] },
-  ],
-  [
-    { id: 'nz1', type: 'noise', x: 0, y: 230, params: { freq: 5, amp: 0.28, offset: 1, octaves: 3 } },
-    { id: 'm1', type: 'math', x: 230, y: 230, params: { op: 'Mul', b: 70 } },
-    { id: 'L1', type: 'light', x: 460, y: 230, params: { px: 0, py: 0.9, pz: 0, color: '#ff8a3a' } },
-  ],
-  [['nz1', 'm1', 'a'], ['m1', 'L1', 'intensity']],
-  { loop: 0, exposure: 1.15, bloom: 0.4, bloomRadius: 0.5, bloomThreshold: 1, ambient: 0.12, sun: 0.25, sunAz: 40, sunEl: 30, sunColor: '#8fa8ff', bgColor: '#04060a', fog: 0.025, ground: 'Concrete', vignette: 0.7, grain: 0.06, aberration: 0.2 },
-);
+  const sh = b.n('shockwave', { center: [0, 0.25, 0], radius: 7.5, thickness: 0.8, mode: 'ground', speed: 2.2, height: 0.7, seed: 5 });
+  const v2 = b.n('volume', { center: [0, 1.4, 0], size: [18, 3.4, 18], extinction: 1.6, emissive: 0, anisotropy: 0.3, steps: 56, lightSteps: 3, albedo: '#8c7f6c', fireLight: 1.4 });
+  b.l(sh, 'dens', v2, 'density');
 
-const explosion = build('Explosion',
-  [
-    { y: 0, items: [
-      ['xe', 'emitter', { shape: 'Point', py: 1, rate: 0, burst: 1, life: 0.45, speed: 0, psize: 4.5, psizeVar: 0, temp: 1, cooling: 0, randRot: 0, max: 4 }],
-      ['xr', 'render', { type: 'Flash', ramp: FLASH, rampSrc: 'Age', intensity: 2.5, hdr: 1.5, opacity: 1, additive: 1, fadeIn: 0.03, fadeOut: 0.85, soft: 0, order: 5 }],
-    ] },
-    { y: 50, items: [
-      ['fe', 'emitter', { shape: 'Hemisphere', size: 0.5, py: 0.2, rate: 0, burst: 320, delay: 0.02, life: 1.7, lifeVar: 0.35, dirMode: 'Radial', speed: 6.5, speedVar: 0.5, spread: 10, psize: 1.0, psizeVar: 0.4, temp: 1.2, tempVar: 0.2, cooling: 1.3, spin: 0.6, randRot: 0.3, max: 800, seed: 3 }],
-      ['fd', 'drag', { amount: 2.3 }],
-      ['fb', 'buoyancy', { lift: 2.5, base: 0 }],
-      ['ft', 'turbulence', { strength: 3, scale: 0.5, speed: 0.6, detail: 0.6, ageBias: 0.3 }],
-      ['fs', 'size', { start: 1, end: 1.9, curve: 0.5 }],
-      ['fr', 'render', fireRender({ intensity: 0.85, hdr: 0.8, additive: 0.85, fadeIn: 0.04, erode: 0.8, detail: 1.3, warp: 0.7, soft: 0.25 })],
-    ] },
-    { y: 100, items: [
-      ['be', 'emitter', { shape: 'Hemisphere', size: 0.6, py: 0.3, rate: 0, burst: 260, delay: 0.04, life: 7, lifeVar: 0.3, dirMode: 'Radial', speed: 5, speedVar: 0.6, spread: 20, psize: 1.5, psizeVar: 0.4, temp: 0.9, tempVar: 0.2, cooling: 0.8, spin: 0.15, max: 1200, seed: 7 }],
-      ['bd', 'drag', { amount: 1.5 }],
-      ['bb', 'buoyancy', { lift: 1.5, base: 1.2 }],
-      ['bt', 'turbulence', { strength: 2.2, scale: 0.35, speed: 0.2, detail: 0.5, ageBias: 0.5 }],
-      ['bg', 'ground', { height: 0.2, bounce: 0, friction: 0.7 }],
-      ['bs', 'size', { start: 0.8, end: 3, curve: 0.55 }],
-      ['br', 'render', smokeRender({ emissive: 2.2 })],
-    ] },
-    { y: 150, items: [
-      ['ce', 'emitter', { shape: 'Disc', size: 0.6, py: 0.5, rate: 60, delay: 0.35, duration: 1.6, life: 6, lifeVar: 0.3, speed: 3, speedVar: 0.4, spread: 12, psize: 1.2, psizeVar: 0.35, temp: 0.6, cooling: 0.9, spin: 0.1, max: 700, seed: 11 }],
-      ['cd', 'drag', { amount: 0.8 }],
-      ['cb', 'buoyancy', { lift: 3.5, base: 1 }],
-      ['ct', 'turbulence', { strength: 3, scale: 0.4, speed: 0.25, detail: 0.5, ageBias: 0.3 }],
-      ['cs', 'size', { start: 0.6, end: 3.2, curve: 0.6 }],
-      ['cr', 'render', smokeRender({ emissive: 0.3, order: 1 })],
-    ] },
-    { y: 200, items: [
-      ['de', 'emitter', { shape: 'Ring', size: 0.8, py: 0.5, rate: 0, burst: 110, delay: 0.03, life: 4, lifeVar: 0.3, dirMode: 'Radial', speed: 9, speedVar: 0.3, spread: 5, psize: 0.9, psizeVar: 0.5, temp: 0, tempVar: 0, cooling: 0, spin: 0.1, max: 400, seed: 5 }],
-      ['dd', 'drag', { amount: 2 }],
-      ['dg', 'ground', { height: 0.3, bounce: 0, friction: 0.8 }],
-      ['dt', 'turbulence', { strength: 2, scale: 0.5, speed: 0.3, detail: 0.5, ageBias: 0.3 }],
-      ['db', 'buoyancy', { lift: 0, base: 0.15 }],
-      ['ds', 'size', { start: 0.7, end: 3, curve: 0.6 }],
-      ['dr', 'render', smokeRender({ ramp: DUST, opacity: 0.55, fadeIn: 0.08, fadeOut: 0.6, soft: 0.35, order: -1 })],
-    ] },
-    { y: 250, items: [
-      ['pe', 'emitter', { shape: 'Sphere', size: 0.3, py: 0.6, rate: 0, burst: 380, delay: 0.02, life: 2.6, lifeVar: 0.5, dirMode: 'Radial', speed: 15, speedVar: 0.6, spread: 25, psize: 0.035, psizeVar: 0.5, temp: 1, cooling: 0.55, max: 800, seed: 13 }],
-      ['pf', 'force', { fx: 0, fy: -9.8, fz: 0 }],
-      ['pd', 'drag', { amount: 0.35 }],
-      ['pt', 'turbulence', { strength: 1.5, scale: 1.2, speed: 0.8, detail: 0.3 }],
-      ['pg', 'ground', { height: 0, bounce: 0.35, friction: 0.4 }],
-      ['pr', 'render', sparkRender({ intensity: 5, fadeIn: 0.01, fadeOut: 0.3, stretch: 0.06 })],
-    ] },
-    { y: 300, items: [
-      ['re', 'emitter', { shape: 'Sphere', size: 0.3, py: 0.5, rate: 0, burst: 70, delay: 0.02, life: 3.2, lifeVar: 0.3, dirMode: 'Radial', speed: 11, speedVar: 0.6, spread: 25, psize: 0.08, psizeVar: 0.6, temp: 0.6, cooling: 1.4, spin: 8, max: 200, seed: 17 }],
-      ['rf', 'force', { fx: 0, fy: -9.8, fz: 0 }],
-      ['rd', 'drag', { amount: 0.12 }],
-      ['rg', 'ground', { height: 0.05, bounce: 0.3, friction: 0.6 }],
-      ['rr', 'render', { type: 'Debris', ramp: ROCK, rampSrc: 'Age', intensity: 1, opacity: 1, additive: 0, fadeIn: 0.01, fadeOut: 0.2, detail: 1, warp: 0.5, scale: 1, lit: 1, emissive: 3, soft: 0, order: 2 }],
-    ] },
-    { y: 350, items: [
-      ['we', 'emitter', { shape: 'Point', py: 0.08, rate: 0, burst: 1, life: 1, speed: 0, psize: 9, psizeVar: 0, temp: 1, cooling: 0, randRot: 0, max: 4 }],
-      ['wr', 'render', { type: 'Shockwave', orient: 'Ground', ramp: rp([0, '#ffffff'], [1, '#ffbb80']), rampSrc: 'Age', intensity: 1.6, hdr: 1, opacity: 0.6, additive: 0.6, fadeIn: 0.01, fadeOut: 0.5, soft: 0, order: 6 }],
-    ] },
-  ],
-  [
-    { id: 'env', type: 'envelope', x: 0, y: 430, params: { delay: 0.02, attack: 0.02, hold: 0.05, decay: 1.4, curve: 2, amp: 2200 } },
-    { id: 'L1', type: 'light', x: 240, y: 430, params: { px: 0, py: 1.8, pz: 0, color: '#ffb066' } },
-    { id: 'env2', type: 'envelope', x: 0, y: 590, params: { delay: 0.05, attack: 0.2, hold: 0.3, decay: 3, curve: 1.5, amp: 220 } },
-    { id: 'L2', type: 'light', x: 240, y: 590, params: { px: 0, py: 1.2, pz: 0, color: '#ff6a1a' } },
-  ],
-  [['env', 'L1', 'intensity'], ['env2', 'L2', 'intensity']],
-  { loop: 7, exposure: 1, bloom: 0.5, bloomRadius: 0.6, bloomThreshold: 1, ambient: 0.35, sun: 0.7, sunAz: -50, sunEl: 25, sunColor: '#ffd9b0', bgColor: '#0e1218', fog: 0.02, ground: 'Concrete', vignette: 0.7, grain: 0.05, aberration: 0.3 },
-);
+  // sparks
+  const e1 = b.n('emitter', { count: 1900, mode: 'burst', window: 0.35, life: 2.6, lifeVar: 0.6, shape: 'sphere', position: [0, 1, 0], size: 0.5, direction: [0, 1, 0], cone: 180, speed: 24, speedVar: 0.75, seed: 1, steps: 22 });
+  const g1 = b.n('gravity', { g: [0, -9.8, 0], massVar: 0.25 });
+  const d1 = b.n('drag', { amount: 0.55, variation: 0.4 });
+  const t1 = b.n('turbulence', { amplitude: 9, scale: 0.5, octaves: 2, evolve: 0.7, ramp: 0.25 });
+  const gr1 = b.n('ground', { height: 0, bounce: 0.38, friction: 0.5 });
+  const r1 = b.n('render', { shape: 'spark', size: 0.03, sizeVar: 0.5, stretch: 0.05, intensity: 6, fadeIn: 0.01, fadeOut: 0.5, colors: ramp([0, '#fff6e2'], [0.2, '#ffc062'], [0.6, '#ff5a16'], [1, '#3a0a00']) });
+  b.chain([e1, g1, d1, t1, gr1, r1]);
 
-const oilFire = build('Oil Fire / Plume',
-  [
-    { y: 0, items: [
-      ['fe', 'emitter', { shape: 'Disc', size: 0.35, py: 0.15, rate: 260, life: 0.9, lifeVar: 0.35, speed: 1.2, speedVar: 0.5, spread: 9, psize: 0.38, psizeVar: 0.4, temp: 0.95, tempVar: 0.25, cooling: 1.1, randRot: 0.12, max: 3000 }],
-      ['ft', 'turbulence', { strength: 2.4, scale: 1.2, speed: 1.2, detail: 0.6, ageBias: 0.4 }],
-      ['fb', 'buoyancy', { lift: 4.5, base: 0.8 }],
-      ['fd', 'drag', { amount: 0.8 }],
-      ['fs', 'size', { start: 1, end: 0.3, curve: 0.9 }],
-      ['fr', 'render', fireRender({ intensity: 0.7, hdr: 0.7, additive: 0.9, fadeIn: 0.1, soft: 0.1 })],
-    ] },
-    { y: 50, items: [
-      ['pe', 'emitter', { shape: 'Disc', size: 0.35, py: 0.9, rate: 55, life: 9, lifeVar: 0.3, speed: 2.2, speedVar: 0.3, spread: 8, psize: 0.8, psizeVar: 0.35, temp: 0.5, cooling: 0.5, spin: 0.1, max: 2500 }],
-      ['pb', 'buoyancy', { lift: 1.5, base: 0.9 }],
-      ['pt', 'turbulence', { strength: 1.6, scale: 0.3, speed: 0.18, detail: 0.55, ageBias: 0.6 }],
-      ['pd', 'drag', { amount: 0.4 }],
-      ['pw', 'wind', { wx: 1.5, wy: 0, wz: 0.3, gust: 0.4, gustFreq: 0.2, influence: 0.5 }],
-      ['ps', 'size', { start: 0.5, end: 4.5, curve: 0.7 }],
-      ['pr', 'render', smokeRender({ ramp: SMOKE_MID, opacity: 0.6, fadeIn: 0.1, fadeOut: 0.6, erode: 0.6, detail: 1.15, warp: 0.65, emissive: 0.6, soft: 0.5 })],
-    ] },
-    { y: 100, items: [
-      ['ee', 'emitter', { shape: 'Disc', size: 0.3, py: 0.3, rate: 22, life: 2.5, lifeVar: 0.5, speed: 2, speedVar: 0.7, spread: 30, psize: 0.03, psizeVar: 0.5, temp: 1, cooling: 0.4, max: 500 }],
-      ['et', 'turbulence', { strength: 3, scale: 0.8, speed: 0.5, detail: 0.4 }],
-      ['eb', 'buoyancy', { lift: 2, base: 0.4 }],
-      ['er', 'render', sparkRender({ intensity: 5 })],
-    ] },
-  ],
-  [
-    { id: 'nz', type: 'noise', x: 0, y: 200, params: { freq: 0.12, amp: 1.2, offset: 1.5, octaves: 2, seed: 4 } },
-    { id: 'nf', type: 'noise', x: 0, y: 380, params: { freq: 6, amp: 0.25, offset: 1, octaves: 3 } },
-    { id: 'mf', type: 'math', x: 230, y: 380, params: { op: 'Mul', b: 120 } },
-    { id: 'L1', type: 'light', x: 460, y: 380, params: { px: 0, py: 1.2, pz: 0, color: '#ff8030' } },
-  ],
-  [['nz', 'pw', 'wx'], ['nf', 'mf', 'a'], ['mf', 'L1', 'intensity']],
-  { loop: 0, exposure: 0.9, bloom: 0.3, bloomRadius: 0.5, bloomThreshold: 1.1, ambient: 1.1, sun: 1.8, sunAz: 55, sunEl: 40, sunColor: '#fff0dc', bgColor: '#7d93a8', fog: 0.012, ground: 'Concrete', vignette: 0.5, grain: 0.04, aberration: 0.15 },
-);
+  // embers
+  const e2 = b.n('emitter', { count: 700, mode: 'burst', window: 0.5, life: 6, lifeVar: 0.5, shape: 'sphere', position: [0, 1.4, 0], size: 1.4, cone: 180, speed: 7, speedVar: 0.8, seed: 2, steps: 24 });
+  const g2 = b.n('gravity', { g: [0, 0.8, 0], massVar: 0.4 });
+  const d2 = b.n('drag', { amount: 1.1, variation: 0.4 });
+  const t2 = b.n('turbulence', { amplitude: 5, scale: 0.3, octaves: 2, evolve: 0.5, ramp: 0.6 });
+  const w2 = b.n('wind', { velocity: [1.2, 0.4, 0.3], strength: 0.4, gust: 1.2, gustScale: 0.25 });
+  const r2 = b.n('render', { shape: 'point', size: 0.07, sizeVar: 0.6, intensity: 3, fadeIn: 0.02, fadeOut: 0.5, flicker: 0.7, colors: ramp([0, '#ffd08a'], [0.4, '#ff7a22'], [1, '#4a0c00']) });
+  b.chain([e2, g2, d2, t2, w2, r2]);
 
-const grinder = build('Grinder Sparks',
-  [
-    { y: 0, items: [
-      ['se', 'emitter', { shape: 'Point', py: 0.6, rate: 700, life: 1.3, lifeVar: 0.5, speed: 5.5, speedVar: 0.6, spread: 38, psize: 0.016, psizeVar: 0.5, temp: 1, tempVar: 0.2, cooling: 0.7, max: 3000 }],
-      ['sf', 'force', { fx: 0, fy: -9.8, fz: 0 }],
-      ['sd', 'drag', { amount: 0.25 }],
-      ['st', 'turbulence', { strength: 1.2, scale: 1.5, speed: 1, detail: 0.3 }],
-      ['sg', 'ground', { height: 0, bounce: 0.45, friction: 0.35 }],
-      ['sr', 'render', sparkRender({ intensity: 5, hdr: 1.8, stretch: 0.09 })],
-    ] },
-    { y: 50, items: [
-      ['ge', 'emitter', { shape: 'Point', py: 0.6, rate: 40, life: 0.12, speed: 0, psize: 0.35, psizeVar: 0.3, temp: 1, cooling: 0, randRot: 1, max: 40 }],
-      ['gr', 'render', { type: 'Glow', ramp: rp([0, '#fff2d0'], [1, '#ff8a30']), rampSrc: 'Age', intensity: 2.5, hdr: 0, additive: 1, fadeIn: 0.1, fadeOut: 0.6, soft: 0, order: 5 }],
-    ] },
-    { y: 100, items: [
-      ['we', 'emitter', { shape: 'Point', py: 0.6, rate: 5, life: 3, speed: 0.3, speedVar: 0.5, spread: 60, psize: 0.2, psizeVar: 0.4, temp: 0.15, cooling: 0.5, max: 100 }],
-      ['wb', 'buoyancy', { lift: 0, base: 0.5 }],
-      ['wt', 'turbulence', { strength: 1, scale: 0.8, speed: 0.2, detail: 0.4 }],
-      ['wz', 'size', { start: 0.6, end: 2.5, curve: 0.7 }],
-      ['wr', 'render', smokeRender({ ramp: SMOKE_MID, opacity: 0.25, fadeIn: 0.2, fadeOut: 0.7, soft: 0.3, order: -1 })],
-    ] },
-  ],
-  [
-    { id: 'nf', type: 'noise', x: 0, y: 200, params: { freq: 22, amp: 0.45, offset: 1, octaves: 2 } },
-    { id: 'mf', type: 'math', x: 230, y: 200, params: { op: 'Mul', b: 90 } },
-    { id: 'L1', type: 'light', x: 460, y: 200, params: { px: 0, py: 0.7, pz: 0, color: '#ffa555' } },
-  ],
-  [['nf', 'mf', 'a'], ['mf', 'L1', 'intensity']],
-  { loop: 0, exposure: 1.1, bloom: 0.6, bloomRadius: 0.5, bloomThreshold: 1, ambient: 0.05, sun: 0.1, sunColor: '#8fa8ff', bgColor: '#030405', fog: 0.03, ground: 'Concrete', vignette: 0.8, grain: 0.07, aberration: 0.3 },
-);
+  // debris chunks
+  const e3 = b.n('emitter', { count: 110, mode: 'burst', window: 0.08, life: 3.8, lifeVar: 0.3, shape: 'sphere', position: [0, 0.8, 0], size: 0.7, direction: [0, 1, 0], cone: 80, speed: 14, speedVar: 0.7, seed: 4, steps: 28 });
+  const g3 = b.n('gravity', { g: [0, -9.8, 0], massVar: 0.1 });
+  const d3 = b.n('drag', { amount: 0.18, variation: 0.3 });
+  const gr3 = b.n('ground', { height: 0.05, bounce: 0.32, friction: 0.75 });
+  const r3 = b.n('render', { shape: 'debris', size: 0.26, sizeVar: 0.7, spin: 3, intensity: 3.5, fadeIn: 0, fadeOut: 0.15, albedo: '#2d2722', lit: 1, colors: ramp([0, '#ff9a50'], [0.12, '#a52b08'], [0.3, '#000000'], [1, '#000000']) });
+  b.chain([e3, g3, d3, gr3, r3]);
 
-const dust = build('Dust Impact',
-  [
-    { y: 0, items: [
-      ['de', 'emitter', { shape: 'Ring', size: 0.4, py: 0.45, rate: 0, burst: 70, life: 3.5, lifeVar: 0.3, dirMode: 'Radial', speed: 5, speedVar: 0.35, spread: 8, psize: 0.7, psizeVar: 0.5, temp: 0, cooling: 0, spin: 0.15, max: 300, seed: 21 }],
-      ['dd', 'drag', { amount: 1.6 }],
-      ['dg', 'ground', { height: 0.25, bounce: 0, friction: 0.8 }],
-      ['dt', 'turbulence', { strength: 1.8, scale: 0.6, speed: 0.3, detail: 0.5, ageBias: 0.4 }],
-      ['db', 'buoyancy', { lift: 0, base: 0.2 }],
-      ['ds', 'size', { start: 0.7, end: 3, curve: 0.55 }],
-      ['dr', 'render', smokeRender({ ramp: DUST, opacity: 0.6, fadeOut: 0.65, soft: 0.35, order: 0 })],
-    ] },
-    { y: 50, items: [
-      ['ue', 'emitter', { shape: 'Disc', size: 0.3, py: 0.5, rate: 0, burst: 60, life: 4.5, lifeVar: 0.3, speed: 2.5, speedVar: 0.5, spread: 25, psize: 0.7, psizeVar: 0.4, temp: 0, cooling: 0, spin: 0.1, max: 200, seed: 8 }],
-      ['ud', 'drag', { amount: 1.2 }],
-      ['ub', 'buoyancy', { lift: 0, base: 0.6 }],
-      ['ut', 'turbulence', { strength: 2, scale: 0.45, speed: 0.25, detail: 0.5, ageBias: 0.5 }],
-      ['us', 'size', { start: 0.6, end: 3, curve: 0.6 }],
-      ['ur', 'render', smokeRender({ ramp: DUST, opacity: 0.5, fadeOut: 0.65, soft: 0.4, order: 1 })],
-    ] },
-    { y: 100, items: [
-      ['re', 'emitter', { shape: 'Hemisphere', size: 0.2, py: 0.2, rate: 0, burst: 90, life: 2.5, lifeVar: 0.4, dirMode: 'Radial', speed: 6, speedVar: 0.7, spread: 30, psize: 0.05, psizeVar: 0.7, temp: 0, spin: 10, max: 200, seed: 31 }],
-      ['rf', 'force', { fx: 0, fy: -9.8, fz: 0 }],
-      ['rd', 'drag', { amount: 0.1 }],
-      ['rg', 'ground', { height: 0.03, bounce: 0.3, friction: 0.6 }],
-      ['rr', 'render', { type: 'Debris', ramp: rp([0, '#5b5045'], [1, '#2a241f']), rampSrc: 'Age', intensity: 1, opacity: 1, additive: 0, fadeIn: 0.01, fadeOut: 0.2, detail: 1, warp: 0.5, scale: 1, lit: 1, emissive: 0, soft: 0, order: 2 }],
-    ] },
-    { y: 150, items: [
-      ['fe', 'emitter', { shape: 'Point', py: 0.3, rate: 0, burst: 1, life: 0.2, speed: 0, psize: 1.8, psizeVar: 0, temp: 1, cooling: 0, randRot: 0, max: 4 }],
-      ['fr', 'render', { type: 'Flash', ramp: FLASH, rampSrc: 'Age', intensity: 2.5, hdr: 1.5, additive: 1, fadeIn: 0.05, fadeOut: 0.8, soft: 0, order: 5 }],
-    ] },
-  ],
-  [],
-  [],
-  { loop: 4.5, exposure: 1, bloom: 0.4, bloomRadius: 0.5, bloomThreshold: 1, ambient: 0.9, sun: 1.6, sunAz: 60, sunEl: 28, sunColor: '#ffe6c4', bgColor: '#9aa7b3', fog: 0.015, ground: 'Concrete', vignette: 0.5, grain: 0.04, aberration: 0.1 },
-);
+  // dust sprites
+  const e4 = b.n('emitter', { count: 80, mode: 'burst', window: 0.25, life: 5, lifeVar: 0.4, shape: 'disc', position: [0, 0.4, 0], size: 2.2, height: 0.3, direction: [0, 0.2, 0], cone: 50, speed: 7, speedVar: 0.5, radial: 1, seed: 6, steps: 20 });
+  const g4 = b.n('gravity', { g: [0, 0.7, 0], massVar: 0.3 });
+  const d4 = b.n('drag', { amount: 1.5, variation: 0.3 });
+  const t4 = b.n('turbulence', { amplitude: 2.4, scale: 0.25, octaves: 1, evolve: 0.3, ramp: 0.5 });
+  const r4 = b.n('render', { shape: 'smoke', blend: 'alpha', size: 2.8, sizeVar: 0.5, grow: 2.4, intensity: 1, opacity: 0.5, fadeIn: 0.08, fadeOut: 0.6, lit: 1, spin: 0.4, colors: ramp([0, '#8a7a66'], [1, '#4d4640']) });
+  b.chain([e4, g4, d4, t4, r4]);
 
-const vortex = build('Plasma Vortex',
-  [
-    { y: 0, items: [
-      ['ve', 'emitter', { shape: 'Disc', size: 1.6, py: 0.1, rate: 380, life: 3, lifeVar: 0.4, speed: 0.2, speedVar: 0.5, spread: 20, psize: 0.03, psizeVar: 0.5, temp: 1, tempVar: 0.25, cooling: 0.35, max: 4000 }],
-      ['vv', 'vortex', { cx: 0, cz: 0, strength: 5, pull: 2.5, radius: 1.5 }],
-      ['vb', 'buoyancy', { lift: 1.2, base: 1.4 }],
-      ['vd', 'drag', { amount: 0.6 }],
-      ['vt', 'turbulence', { strength: 1.5, scale: 0.8, speed: 0.6, detail: 0.4 }],
-      ['vr', 'render', sparkRender({ ramp: BLUE, intensity: 1.6, hdr: 1.2, stretch: 0.1, fadeOut: 0.5 })],
-    ] },
-    { y: 50, items: [
-      ['ge', 'emitter', { shape: 'Disc', size: 1.2, py: 0.3, rate: 28, life: 2.2, lifeVar: 0.3, speed: 0.2, spread: 20, psize: 0.9, psizeVar: 0.3, temp: 0.5, cooling: 0.3, max: 200 }],
-      ['gv', 'vortex', { strength: 3, pull: 1.5, radius: 1.5 }],
-      ['gb', 'buoyancy', { lift: 0, base: 1 }],
-      ['gr', 'render', { type: 'Glow', ramp: rp([0, '#1a45ff'], [1, '#0a1a88']), rampSrc: 'Age', intensity: 0.12, hdr: 0, additive: 1, fadeIn: 0.3, fadeOut: 0.6, soft: 0 }],
-    ] },
-  ],
-  [
-    { id: 'nf', type: 'noise', x: 0, y: 160, params: { freq: 3, amp: 0.3, offset: 1, octaves: 2 } },
-    { id: 'mf', type: 'math', x: 230, y: 160, params: { op: 'Mul', b: 90 } },
-    { id: 'L1', type: 'light', x: 460, y: 160, params: { px: 0, py: 1.2, pz: 0, color: '#3a7bff' } },
-  ],
-  [['nf', 'mf', 'a'], ['mf', 'L1', 'intensity']],
-  { loop: 0, exposure: 1, bloom: 0.5, bloomRadius: 0.5, bloomThreshold: 1, ambient: 0.05, sun: 0.1, sunColor: '#6a8cff', bgColor: '#02030a', fog: 0.03, ground: 'Grid', vignette: 0.8, grain: 0.05, aberration: 0.4 },
-);
+  b.n('light', { color: '#fff2dc', intensity: 500, position: [0, 2, 0], range: 9, delay: 0, attack: 0.01, sustain: 0.04, decay: 0.17, flicker: 0, rise: 0 }, 'flash');
+  b.n('light', { color: '#ff9a50', intensity: 300, position: [0, 2.4, 0], range: 8, delay: 0, attack: 0.03, sustain: 0.15, decay: 1.3, flicker: 0.25, flickerSpeed: 9, rise: 1.1 }, 'glow');
+  b.n('shake', { amplitude: 0.35, frequency: 13, decay: 0.55, delay: 0 });
+  b.n('env', { skyTop: '#080c18', horizon: '#34425e', ground: 'asphalt', sunAzimuth: 140, sunElevation: 14, sunColor: '#ffb27a', sunIntensity: 1.6, ambient: 0.9, fog: 0.008 });
+  b.n('post', { exposure: 0.15, bloom: 0.65, bloomRadius: 0.85, bloomThreshold: 0.9, tonemap: 'aces', contrast: 1.07, saturation: 1.08, vignette: 0.45, grain: 0.04, aberration: 0.0007, fov: 32 });
+  return b.build('Fireball Explosion', 7, true, { pos: [7.5, 3.8, 13.5], target: [0, 3.6, 0], fov: 32 });
+}
 
-export const PRESETS: Record<string, Graph> = {
-  Campfire: campfire,
-  Explosion: explosion,
-  'Oil Fire / Plume': oilFire,
-  'Grinder Sparks': grinder,
-  'Dust Impact': dust,
-  'Plasma Vortex': vortex,
-};
+/* ----------------------------------------------------------------------- */
+function campfire(): FxGraph {
+  const b = new B();
+  const fl = b.n('flame', { base: [0, 0.2, 0], height: 2.5, radius: 0.55, turbulence: 1, speed: 1.8, detail: 1.35, seed: 2 });
+  const vol = b.n('volume', { center: [0, 2.2, 0], size: [5, 6, 5], extinction: 3, emissive: 4.5, tempMin: 900, tempMax: 3000, anisotropy: 0.3, steps: 72, lightSteps: 2, albedo: '#3b3834', fireLight: 1 });
+  b.l(fl, 'heat', vol, 'heat');
+  b.l(fl, 'dens', vol, 'density');
+  // blue base via colour ramp
+  const rp = b.n('ramp', { stops: ramp([0, '#000000'], [0.6, '#0a1a66'], [1, '#3a78ff']) });
+  const sc = b.n('vmath', { op: 'scale', b: [3.5, 3.5, 3.5] });
+  b.l(fl, 'core', rp, 'x');
+  b.l(rp, 'c', sc, 'a');
+  b.l(sc, 'v', vol, 'emission');
 
-export const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+  const pl = b.n('plume', { base: [0, 2.7, 0], radius: 0.45, spread: 0.28, rise: 1.6, turbulence: 1, detail: 1, wind: [0.5, 0, 0.15], seed: 4 });
+  const v2 = b.n('volume', { center: [0, 7, 0], size: [9, 10, 9], extinction: 2.2, emissive: 0, anisotropy: 0.35, steps: 56, lightSteps: 3, albedo: '#5a5650', fireLight: 1.6 });
+  b.l(pl, 'dens', v2, 'density');
+
+  const e1 = b.n('emitter', { count: 450, mode: 'continuous', window: 0, life: 4, lifeVar: 0.6, shape: 'disc', position: [0, 0.5, 0], size: 0.35, height: 0.2, direction: [0, 1, 0], cone: 30, speed: 2.6, speedVar: 0.6, seed: 5, steps: 22 });
+  const g1 = b.n('gravity', { g: [0, 0.9, 0], massVar: 0.5 });
+  const d1 = b.n('drag', { amount: 0.6, variation: 0.4 });
+  const t1 = b.n('turbulence', { amplitude: 4, scale: 0.4, octaves: 2, evolve: 0.5, ramp: 0.5 });
+  const w1 = b.n('wind', { velocity: [0.8, 0.3, 0.2], strength: 0.3, gust: 0.9, gustScale: 0.3 });
+  const r1 = b.n('render', { shape: 'point', size: 0.045, sizeVar: 0.6, intensity: 4, fadeIn: 0.03, fadeOut: 0.55, flicker: 0.8, colors: ramp([0, '#ffd890'], [0.4, '#ff7a1c'], [1, '#3a0800']) });
+  b.chain([e1, g1, d1, t1, w1, r1]);
+
+  const e2 = b.n('emitter', { count: 90, mode: 'continuous', window: 0, life: 1.6, lifeVar: 0.5, shape: 'disc', position: [0, 0.6, 0], size: 0.25, direction: [0, 1, 0], cone: 40, speed: 5, speedVar: 0.6, seed: 8, steps: 20 });
+  const g2 = b.n('gravity', { g: [0, -7, 0], massVar: 0.3 });
+  const d2 = b.n('drag', { amount: 0.5, variation: 0.3 });
+  const gr2 = b.n('ground', { height: 0.05, bounce: 0.3, friction: 0.5 });
+  const r2 = b.n('render', { shape: 'spark', size: 0.018, stretch: 0.04, intensity: 7, fadeOut: 0.5, colors: ramp([0, '#fff1c8'], [0.3, '#ffac4a'], [1, '#400a00']) });
+  b.chain([e2, g2, d2, gr2, r2]);
+
+  const fk = b.n('flicker', { freq: 7, amount: 0.45, seed: 3 });
+  void fk;
+  b.n('light', { color: '#ff8a3a', intensity: 45, position: [0, 1.3, 0], range: 5, delay: 0, attack: 0.01, sustain: 100000, decay: 1, flicker: 0.4, flickerSpeed: 11 });
+  b.n('env', { skyTop: '#03050a', horizon: '#121a28', ground: 'dirt', sunAzimuth: -60, sunElevation: 30, sunColor: '#9fb4ff', sunIntensity: 0.12, ambient: 0.35, fog: 0.012 });
+  b.n('post', { exposure: 0, bloom: 0.35, bloomRadius: 0.7, bloomThreshold: 1.0, tonemap: 'aces', contrast: 1.08, saturation: 1.05, vignette: 0.5, grain: 0.045, aberration: 0.0012, fov: 30 });
+  const g = b.build('Campfire', 0, false, { pos: [4.6, 2.5, 7.4], target: [0, 1.9, 0], fov: 30 });
+  g.loop = true;
+  return g;
+}
+
+/* ----------------------------------------------------------------------- */
+function smokeColumn(): FxGraph {
+  const b = new B();
+  const pl = b.n('plume', { base: [0, 0, 0], radius: 1.1, spread: 0.42, rise: 2.2, turbulence: 1.1, detail: 0.85, wind: [0.9, 0, 0.2], seed: 7 });
+  const vol = b.n('volume', { center: [0, 7, 0], size: [14, 15, 14], extinction: 3.4, emissive: 0, anisotropy: 0.45, shadow: 1.5, ambient: 1.1, steps: 80, lightSteps: 5, albedo: '#8e8981' });
+  b.l(pl, 'dens', vol, 'density');
+  b.n('env', { skyTop: '#2d4263', horizon: '#9db4cf', ground: 'concrete', sunAzimuth: 70, sunElevation: 32, sunColor: '#fff0dc', sunIntensity: 3.2, ambient: 0.9, fog: 0.006 });
+  b.n('post', { exposure: -0.2, bloom: 0.25, bloomRadius: 0.6, bloomThreshold: 1.2, tonemap: 'neutral', contrast: 1.05, saturation: 1.0, vignette: 0.3, grain: 0.03, aberration: 0.0008, fov: 35 });
+  return b.build('Smoke Column', 0, false, { pos: [12, 5, 18], target: [0, 5.5, 0], fov: 36 });
+}
+
+/* ----------------------------------------------------------------------- */
+function dustImpact(): FxGraph {
+  const b = new B();
+  const fb = b.n('fireball', { center: [0, 0.6, 0], radius: 2.8, grow: 2.4, rise: 0.8, turbulence: 1.15, detail: 1.5, burn: 0.08, soot: 0.5, squash: 0.62, seed: 11 });
+  const vol = b.n('volume', { center: [0, 2.5, 0], size: [13, 6, 13], extinction: 2.6, emissive: 0, anisotropy: 0.3, shadow: 1.2, ambient: 1.3, steps: 72, lightSteps: 4, albedo: '#9a8a73' });
+  b.l(fb, 'dens', vol, 'density');
+  const sh = b.n('shockwave', { center: [0, 0.2, 0], radius: 6.2, thickness: 0.7, mode: 'ground', speed: 2.6, height: 0.5, seed: 2 });
+  const v2 = b.n('volume', { center: [0, 1, 0], size: [16, 2.4, 16], extinction: 1.8, emissive: 0, steps: 48, lightSteps: 3, albedo: '#a0917a' });
+  b.l(sh, 'dens', v2, 'density');
+
+  const e1 = b.n('emitter', { count: 900, mode: 'burst', window: 0.08, life: 2.4, lifeVar: 0.5, shape: 'disc', position: [0, 0.3, 0], size: 0.6, height: 0.2, direction: [0, 1, 0], cone: 70, speed: 11, speedVar: 0.7, radial: 0.5, seed: 3, steps: 22 });
+  const g1 = b.n('gravity', { g: [0, -9.8, 0], massVar: 0.3 });
+  const d1 = b.n('drag', { amount: 0.35, variation: 0.4 });
+  const gr1 = b.n('ground', { height: 0.04, bounce: 0.35, friction: 0.7 });
+  const r1 = b.n('render', { shape: 'debris', size: 0.09, sizeVar: 0.8, spin: 4, intensity: 0, fadeOut: 0.1, albedo: '#5d5246', lit: 1, colors: ramp([0, '#000000'], [1, '#000000']) });
+  b.chain([e1, g1, d1, gr1, r1]);
+
+  const e2 = b.n('emitter', { count: 120, mode: 'burst', window: 0.2, life: 4.5, lifeVar: 0.4, shape: 'disc', position: [0, 0.35, 0], size: 1.6, height: 0.2, direction: [0, 0.15, 0], cone: 50, speed: 8, speedVar: 0.5, radial: 1, seed: 9, steps: 20 });
+  const g2 = b.n('gravity', { g: [0, 0.4, 0], massVar: 0.3 });
+  const d2 = b.n('drag', { amount: 1.6, variation: 0.3 });
+  const t2 = b.n('turbulence', { amplitude: 2.5, scale: 0.3, octaves: 1, evolve: 0.3, ramp: 0.4 });
+  const r2 = b.n('render', { shape: 'smoke', blend: 'alpha', size: 2.2, sizeVar: 0.5, grow: 2.6, opacity: 0.4, fadeIn: 0.06, fadeOut: 0.65, lit: 1, spin: 0.4, colors: ramp([0, '#a8977e'], [1, '#6f655a']) });
+  b.chain([e2, g2, d2, t2, r2]);
+
+  b.n('shake', { amplitude: 0.22, frequency: 11, decay: 0.4, delay: 0 });
+  b.n('env', { skyTop: '#3f5f8c', horizon: '#c3cfdc', ground: 'dirt', sunAzimuth: 120, sunElevation: 22, sunColor: '#ffe2bd', sunIntensity: 3.6, ambient: 1.0, fog: 0.005 });
+  b.n('post', { exposure: -0.1, bloom: 0.2, bloomRadius: 0.6, bloomThreshold: 1.3, tonemap: 'neutral', contrast: 1.06, saturation: 1.0, vignette: 0.3, grain: 0.035, aberration: 0.001, fov: 32 });
+  return b.build('Dust Impact', 5, true, { pos: [9, 3.2, 14], target: [0, 1.6, 0], fov: 34 });
+}
+
+/* ----------------------------------------------------------------------- */
+function muzzleFlash(): FxGraph {
+  const b = new B();
+  const t = b.n('time');
+  const off = b.n('math', { op: 'subtract', b: 0.25 });
+  b.l(t, 't', off, 'a');
+  const fb = b.n('fireball', { center: [0.4, 1.6, 0], radius: 0.9, grow: 12, rise: 0.4, turbulence: 1.2, detail: 2.2, burn: 0.1, soot: 0.3, squash: 0.8, seed: 21 });
+  b.l(off, 'v', fb, 'time');
+  const vol = b.n('volume', { center: [1, 1.8, 0], size: [5, 3.5, 4], extinction: 3, emissive: 14, tempMin: 1000, tempMax: 4200, anisotropy: 0.2, steps: 64, lightSteps: 2, albedo: '#6a6560', fireLight: 1 });
+  b.l(fb, 'dens', vol, 'density');
+  b.l(fb, 'heat', vol, 'heat');
+
+  const e1 = b.n('emitter', { count: 260, mode: 'burst', delay: 0.25, window: 0.05, life: 0.9, lifeVar: 0.6, shape: 'point', position: [0.3, 1.6, 0], direction: [1, 0.08, 0], cone: 16, speed: 38, speedVar: 0.6, seed: 4, steps: 20 });
+  const g1 = b.n('gravity', { g: [0, -9.8, 0], massVar: 0.2 });
+  const d1 = b.n('drag', { amount: 1.2, variation: 0.4 });
+  const gr1 = b.n('ground', { height: 0, bounce: 0.4, friction: 0.5 });
+  const r1 = b.n('render', { shape: 'spark', size: 0.022, stretch: 0.035, intensity: 8, fadeOut: 0.5, colors: ramp([0, '#ffffff'], [0.25, '#ffcf80'], [0.7, '#ff6a20'], [1, '#2a0600']) });
+  b.chain([e1, g1, d1, gr1, r1]);
+
+  const e2 = b.n('emitter', { count: 24, mode: 'burst', delay: 0.27, window: 0.05, life: 2, lifeVar: 0.4, shape: 'sphere', position: [0.4, 1.6, 0], size: 0.15, direction: [1, 0.15, 0], cone: 30, speed: 5, speedVar: 0.5, seed: 9, steps: 18 });
+  const d2 = b.n('drag', { amount: 1.5, variation: 0.3 });
+  const g2 = b.n('gravity', { g: [0, 0.5, 0] });
+  const r2 = b.n('render', { shape: 'smoke', blend: 'alpha', size: 0.9, sizeVar: 0.5, grow: 3, opacity: 0.35, fadeIn: 0.1, fadeOut: 0.7, lit: 1, colors: ramp([0, '#b9b0a4'], [1, '#6d6760']) });
+  b.chain([e2, g2, d2, r2]);
+
+  b.n('light', { color: '#ffd9a0', intensity: 50, position: [0.8, 1.7, 0], range: 6, delay: 0.25, attack: 0.004, sustain: 0.025, decay: 0.07, flicker: 0, rise: 0 });
+  b.n('shake', { amplitude: 0.12, frequency: 24, decay: 0.12, delay: 0.25 });
+  b.n('env', { skyTop: '#03050a', horizon: '#141b27', ground: 'concrete', sunAzimuth: -120, sunElevation: 25, sunColor: '#9fb4ff', sunIntensity: 0.2, ambient: 0.3, fog: 0.012 });
+  b.n('post', { exposure: 0.1, bloom: 0.5, bloomRadius: 0.6, bloomThreshold: 1.0, tonemap: 'aces', contrast: 1.1, saturation: 1.05, vignette: 0.5, grain: 0.05, aberration: 0.0016, fov: 28 });
+  return b.build('Muzzle Flash', 1.8, true, { pos: [3.2, 1.9, 6.2], target: [1, 1.6, 0], fov: 28 });
+}
+
+/* ----------------------------------------------------------------------- */
+function sparks(): FxGraph {
+  const b = new B();
+  const e1 = b.n('emitter', { count: 800, mode: 'continuous', window: 0, life: 1.4, lifeVar: 0.6, shape: 'point', position: [0, 0.9, 0], direction: [0.7, 0.45, 0.1], cone: 30, speed: 6.5, speedVar: 0.7, seed: 12, steps: 24 });
+  const g1 = b.n('gravity', { g: [0, -9.8, 0], massVar: 0.3 });
+  const d1 = b.n('drag', { amount: 0.35, variation: 0.5 });
+  const t1 = b.n('turbulence', { amplitude: 3, scale: 0.9, octaves: 1, evolve: 1, ramp: 0.2 });
+  const gr1 = b.n('ground', { height: 0, bounce: 0.45, friction: 0.5 });
+  const r1 = b.n('render', { shape: 'spark', size: 0.01, sizeVar: 0.4, stretch: 0.03, intensity: 4, fadeIn: 0, fadeOut: 0.4, colors: ramp([0, '#ffffff'], [0.2, '#ffd27a'], [0.55, '#ff7a1e'], [1, '#2a0800']) });
+  b.chain([e1, g1, d1, t1, gr1, r1]);
+  const e2 = b.n('emitter', { count: 260, mode: 'continuous', window: 0, life: 2.4, lifeVar: 0.5, shape: 'sphere', position: [0, 0.9, 0], size: 0.1, direction: [0.5, 0.5, 0], cone: 80, speed: 2.4, speedVar: 0.7, seed: 4, steps: 22 });
+  const g2 = b.n('gravity', { g: [0, 0.3, 0] });
+  const d2 = b.n('drag', { amount: 0.9, variation: 0.3 });
+  const t2 = b.n('turbulence', { amplitude: 3, scale: 0.5, octaves: 2, evolve: 0.6, ramp: 0.3 });
+  const r2 = b.n('render', { shape: 'point', size: 0.035, intensity: 3, fadeOut: 0.6, flicker: 0.7, colors: ramp([0, '#ffcf80'], [0.5, '#ff6a18'], [1, '#2a0800']) });
+  b.chain([e2, g2, d2, t2, r2]);
+  b.n('light', { color: '#ffb060', intensity: 12, position: [0.3, 1, 0], range: 4, attack: 0.01, sustain: 100000, decay: 1, flicker: 0.8, flickerSpeed: 22 });
+  b.n('env', { skyTop: '#020307', horizon: '#0c121c', ground: 'concrete', sunAzimuth: 30, sunElevation: 20, sunColor: '#9fb4ff', sunIntensity: 0.1, ambient: 0.25, fog: 0.02 });
+  b.n('post', { exposure: 0.2, bloom: 0.45, bloomRadius: 0.55, bloomThreshold: 1.1, tonemap: 'aces', contrast: 1.1, saturation: 1.05, vignette: 0.55, grain: 0.05, aberration: 0.002, fov: 30 });
+  const g = b.build('Grinder Sparks', 0, false, { pos: [2.8, 1.8, 5.4], target: [1.2, 0.8, 0], fov: 30 });
+  g.loop = true;
+  return g;
+}
+
+/* ----------------------------------------------------------------------- */
+function plasma(): FxGraph {
+  const b = new B();
+  const adv = b.n('advect', { strength: 1.6, scale: 0.85, buoyancy: 0, span: 6, evolve: 0.35, steps: 4 });
+  const sp = b.n('sphere', { center: [0, 2.6, 0], radius: 1.15 });
+  const nz = b.n('noise', { scale: 2.3, evolve: 0.9, seed: 3, mode: 'ridged', octaves: 4 });
+  const rm = b.n('remap', { inMin: 0, inMax: 1, outMin: 0.45, outMax: -0.45, clamp: true });
+  const add = b.n('math', { op: 'add' });
+  const fo = b.n('falloff', { offset: 0, soft: 0.55 });
+  const pos = b.n('position');
+  b.l(pos, 'p', adv, 'pos');
+  b.l(adv, 'p', sp, 'pos');
+  b.l(adv, 'p', nz, 'pos');
+  b.l(nz, 'v', rm, 'x');
+  b.l(sp, 'd', add, 'a');
+  b.l(rm, 'v', add, 'b');
+  b.l(add, 'v', fo, 'd');
+  const dn = b.n('math', { op: 'multiply', b: 0.35 });
+  b.l(fo, 'v', dn, 'a');
+  const mx = b.n('math', { op: 'multiply' });
+  b.l(fo, 'v', mx, 'a');
+  b.l(nz, 'v', mx, 'b');
+  const rp = b.n('ramp', { stops: ramp([0, '#000000'], [0.25, '#0a14b0'], [0.55, '#2f6bff'], [0.85, '#7fd8ff'], [1, '#ffffff']) });
+  b.l(mx, 'v', rp, 'x');
+  const gain = b.n('vmath', { op: 'scale', b: [3.2, 3.2, 3.2] });
+  b.l(rp, 'c', gain, 'a');
+  const vol = b.n('volume', { center: [0, 2.6, 0], size: [5.5, 5.5, 5.5], extinction: 3, emissive: 1, anisotropy: 0.1, steps: 72, lightSteps: 0, albedo: '#10131c', fireLight: 0 });
+  b.l(dn, 'v', vol, 'density');
+  b.l(gain, 'v', vol, 'emission');
+
+  const e1 = b.n('emitter', { count: 1400, mode: 'continuous', window: 0, life: 2.5, lifeVar: 0.5, shape: 'shell', position: [0, 2.6, 0], size: 1.9, cone: 180, speed: 0, speedVar: 0, seed: 7, steps: 28 });
+  const at = b.n('attractor', { center: [0, 2.6, 0], strength: 26, radius: 3 });
+  const vt = b.n('vortex', { center: [0, 2.6, 0], axis: [0.3, 1, 0.1], strength: 12, pull: 0.5, radius: 3 });
+  const d1 = b.n('drag', { amount: 0.7, variation: 0.3 });
+  const r1 = b.n('render', { shape: 'spark', size: 0.012, stretch: 0.05, intensity: 4, fadeIn: 0.1, fadeOut: 0.4, colors: ramp([0, '#7fd8ff'], [0.5, '#3a6bff'], [1, '#10104a']) });
+  b.chain([e1, at, vt, d1, r1]);
+
+  b.n('light', { color: '#4aa0ff', intensity: 60, position: [0, 2.6, 0], range: 6, attack: 0.1, sustain: 100000, decay: 1, flicker: 0.25, flickerSpeed: 6 });
+  b.n('env', { skyTop: '#020409', horizon: '#0a1220', ground: 'concrete', sunAzimuth: 0, sunElevation: 10, sunColor: '#6f8fff', sunIntensity: 0.06, ambient: 0.2, fog: 0.015 });
+  b.n('post', { exposure: 0, bloom: 0.55, bloomRadius: 0.7, bloomThreshold: 0.9, tonemap: 'aces', contrast: 1.08, saturation: 1.1, vignette: 0.5, grain: 0.04, aberration: 0.002, fov: 32 });
+  const g = b.build('Plasma Orb', 0, false, { pos: [5.5, 3.2, 9.2], target: [0, 2.6, 0], fov: 32 });
+  g.loop = true;
+  return g;
+}
+
+/* ----------------------------------------------------------------------- */
+function starter(): FxGraph {
+  const b = new B();
+  const pos = b.n('position');
+  const wp = b.n('warp', { amount: 0.9, scale: 0.9, evolve: 0.25, octaves: 2 });
+  const sp = b.n('sphere', { center: [0, 2.2, 0], radius: 1.4 });
+  const nz = b.n('noise', { scale: 1.8, evolve: 0.3, mode: 'billow', octaves: 5 });
+  const rm = b.n('remap', { outMin: 0.5, outMax: -0.5 });
+  const add = b.n('math', { op: 'add' });
+  const fo = b.n('falloff', { soft: 0.7 });
+  const vol = b.n('volume', { center: [0, 2.5, 0], size: [6, 6, 6], extinction: 4.5, shadow: 1.4, albedo: '#cfc9c0', steps: 64, lightSteps: 5 });
+  b.l(pos, 'p', wp, 'pos');
+  b.l(wp, 'p', sp, 'pos');
+  b.l(wp, 'p', nz, 'pos');
+  b.l(nz, 'v', rm, 'x');
+  b.l(sp, 'd', add, 'a');
+  b.l(rm, 'v', add, 'b');
+  b.l(add, 'v', fo, 'd');
+  b.l(fo, 'v', vol, 'density');
+  b.n('env', { skyTop: '#2a3c58', horizon: '#8ea4c0', ground: 'concrete', sunAzimuth: 60, sunElevation: 35, sunColor: '#fff0dc', sunIntensity: 2.0, ambient: 0.8, fog: 0.006 });
+  b.n('post', { exposure: -0.2, bloom: 0.15, tonemap: 'neutral' });
+  return b.build('Starter Cloud', 0, false, { pos: [7, 3.6, 10], target: [0, 2.4, 0], fov: 34 });
+}
+
+export interface Preset {
+  id: string;
+  name: string;
+  tag: string;
+  build: () => FxGraph;
+}
+
+export const PRESETS: Preset[] = [
+  { id: 'explosion', name: 'Fireball Explosion', tag: 'pyro · particles', build: explosion },
+  { id: 'campfire', name: 'Campfire', tag: 'flame · embers', build: campfire },
+  { id: 'smoke', name: 'Smoke Column', tag: 'volume', build: smokeColumn },
+  { id: 'dust', name: 'Dust Impact', tag: 'volume · debris', build: dustImpact },
+  { id: 'muzzle', name: 'Muzzle Flash', tag: 'flash · sparks', build: muzzleFlash },
+  { id: 'sparks', name: 'Grinder Sparks', tag: 'particles', build: sparks },
+  { id: 'plasma', name: 'Plasma Orb', tag: 'field graph', build: plasma },
+  { id: 'starter', name: 'Starter Cloud', tag: 'minimal graph', build: starter },
+];
