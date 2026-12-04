@@ -16,4 +16,9 @@ export default defineConfig({
       "@": path.resolve(__dirname, "src"),
     },
   },
+  // Allow embedding the dev server behind sandboxed preview proxies (e.g. Arena/e2b).
+  server: {
+    host: true,
+    allowedHosts: true,
+  },
 });
