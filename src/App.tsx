@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ErrorBoundary from './ui/ErrorBoundary';
 import GraphEditor from './ui/GraphEditor';
 import Viewport from './ui/Viewport';
 import { PRESETS } from './engine/presets';
@@ -290,6 +291,7 @@ export default function App() {
 
         <div className="split" ref={splitRef} style={{ flexDirection: dir === 'col' ? 'column' : 'row' }}>
           <div className="pane" style={{ flex: showGraph ? `0 0 ${split * 100}%` : '1 1 auto' }}>
+            <ErrorBoundary label="viewport">
             <Viewport
               fx={fx}
               quality={quality}
@@ -319,10 +321,13 @@ export default function App() {
                 </div>
               )}
             </Viewport>
+            </ErrorBoundary>
           </div>
           {showGraph && <div className={'divider ' + dir} onPointerDown={dividerDown} />}
           <div className="pane" style={{ flex: 1, display: showGraph ? 'block' : 'none', background: 'var(--bg)' }}>
-            <GraphEditor key={loadId} initial={initial} onChange={onGraphChange} />
+            <ErrorBoundary label="graph editor">
+              <GraphEditor key={loadId} initial={initial} onChange={onGraphChange} />
+            </ErrorBoundary>
           </div>
         </div>
       </div>

@@ -163,5 +163,8 @@ button { cursor: pointer; }
 .histpop .hit:hover { background: #16161c; }
 .histpop .hit.cur { background: #e8e8ec; color: #07070a; }
 .histpop .hit.cur .hi { color: #555; }
+.crash { position: absolute; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; background: #0b0b0ef8; color: var(--text); padding: 20px; text-align: center; }
+.crash b { color: #ff6a5a; text-transform: uppercase; letter-spacing: 0.1em; font-size: 11px; }
+.crash code { color: var(--dim); font-size: 11px; max-width: 80%; word-break: break-word; }
 .ghint { position: absolute; left: 10px; bottom: 8px; color: var(--dim); font-size: 9.5px; letter-spacing: 0.05em; pointer-events: none; z-index: 4; }
 .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #e8e8ec; color: #07070a; padding: 6px 12px; z-index: 99; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; }
