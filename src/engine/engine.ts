@@ -644,6 +644,16 @@ export class FxEngine {
   dispose() {
     this.stop();
     this.ro?.disconnect();
+    if (this.group) {
+      this.scene.remove(this.group);
+      this.disposeGroup(this.group);
+      this.group = null;
+    }
+    this.vols = [];
+    this.prts = [];
+    this.composer.dispose();
+    this.controls.dispose();
+    this.renderer.dispose();
   }
 }
 
