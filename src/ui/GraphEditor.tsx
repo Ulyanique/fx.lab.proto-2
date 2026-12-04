@@ -49,8 +49,22 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   /* ------------------------------ undo / redo ------------------------------ */
-  const hist = useRef({ stack: [JSON.stringify({ n: toFxNodes(init.nodes), e: toFxEdges(init.edges) })], idx: 0 });
-  const [histUi, setHistUi] = useState({ canUndo: false, canRedo: false });
+  interface HistStep {
+    s: string;
+    label: string;
+  }
+  const hist = useRef<{ stack: HistStep[]; idx: number }>({
+    stack: [{ s: JSON.stringify({ n: toFxNodes(init.nodes), e: toFxEdges(init.edges) }), label: 'initial' }],
+    idx: 0,
+  });
+  const [histUi, setHistUi] = useState<{ canUndo: boolean; canRedo: boolean; steps: HistStep[]; idx: number }>({
+    canUndo: false,
+    canRedo: false,
+    steps: [],
+    idx: 0,
+  });
+  const [histOpen, setHistOpen] = useState(false);
+  const histwrapRef = useRef<HTMLDivElement>(null);
   const paramSnap = useRef<string | null>(null);
   const paramTimer = useRef(0);
 
@@ -60,17 +74,20 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
   );
   const syncHistUi = useCallback(() => {
     const h = hist.current;
-    setHistUi({ canUndo: h.idx > 0, canRedo: h.idx < h.stack.length - 1 });
+    setHistUi({ canUndo: h.idx > 0, canRedo: h.idx < h.stack.length - 1, steps: h.stack, idx: h.idx });
   }, []);
-  /** Push a snapshot of the graph state (defaults to the current one). */
-  const pushHist = useCallback((snap?: string) => {
-    const h = hist.current;
-    const s = snap ?? serialize();
-    if (h.stack[h.idx] === s) return;
-    h.stack = [...h.stack.slice(0, h.idx + 1), s].slice(-HIST_MAX);
-    h.idx = h.stack.length - 1;
-    syncHistUi();
-  }, [serialize, syncHistUi]);
+  /** Push a snapshot of the graph state (defaults to the current one) with an action label. */
+  const pushHist = useCallback(
+    (snap: string | undefined, label: string) => {
+      const h = hist.current;
+      const s = snap ?? serialize();
+      if (h.stack[h.idx]?.s === s) return;
+      h.stack = [...h.stack.slice(0, h.idx + 1), { s, label }].slice(-HIST_MAX);
+      h.idx = h.stack.length - 1;
+      syncHistUi();
+    },
+    [serialize, syncHistUi],
+  );
   /** Drop a pending debounced param snapshot — a discrete action snapshots the live state itself. */
   const cancelParamSnap = useCallback(() => {
     window.clearTimeout(paramTimer.current);
@@ -89,9 +106,9 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
   const undo = useCallback(() => {
     const h = hist.current;
     const cur = serialize();
-    if (h.stack[h.idx] !== cur) {
+    if (h.stack[h.idx].s !== cur) {
       // live state diverged (e.g. mid-burst edits): commit it, then step back
-      h.stack = [...h.stack.slice(0, h.idx + 1), cur].slice(-HIST_MAX);
+      h.stack = [...h.stack.slice(0, h.idx + 1), { s: cur, label: 'edit' }].slice(-HIST_MAX);
       h.idx = h.stack.length - 1;
     }
     if (h.idx <= 0) {
@@ -99,38 +116,58 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
       return;
     }
     h.idx -= 1;
-    applyHist(h.stack[h.idx]);
+    applyHist(h.stack[h.idx].s);
     syncHistUi();
   }, [applyHist, serialize, syncHistUi]);
   const redo = useCallback(() => {
     const h = hist.current;
     const cur = serialize();
-    if (h.stack[h.idx] !== cur) {
+    if (h.stack[h.idx].s !== cur) {
       // diverged: treat the live state as a fresh branch (redo tail is dropped)
-      h.stack = [...h.stack.slice(0, h.idx + 1), cur].slice(-HIST_MAX);
+      h.stack = [...h.stack.slice(0, h.idx + 1), { s: cur, label: 'edit' }].slice(-HIST_MAX);
       h.idx = h.stack.length - 1;
     } else if (h.idx < h.stack.length - 1) {
       h.idx += 1;
-      applyHist(h.stack[h.idx]);
+      applyHist(h.stack[h.idx].s);
     }
     syncHistUi();
   }, [applyHist, serialize, syncHistUi]);
+  /** Jump to an arbitrary history step (multi-step undo/redo from the dropdown). */
+  const jumpTo = useCallback(
+    (i: number) => {
+      const h = hist.current;
+      if (i < 0 || i >= h.stack.length) return;
+      const cur = serialize();
+      if (h.stack[h.idx].s !== cur) h.stack[h.idx] = { ...h.stack[h.idx], s: cur };
+      h.idx = i;
+      applyHist(h.stack[i].s);
+      syncHistUi();
+      setHistOpen(false);
+    },
+    [applyHist, serialize, syncHistUi],
+  );
 
-  const handleNodesChange = useCallback((changes: NodeChangeset<Node>) => {
-    if (changes.getByType('remove').length) {
-      cancelParamSnap();
-      pushHist();
-    }
-    onNodesChange(changes);
-  }, [onNodesChange, pushHist, cancelParamSnap]);
+  const handleNodesChange = useCallback(
+    (changes: NodeChangeset<Node>) => {
+      if (changes.getByType('remove').length) {
+        cancelParamSnap();
+        pushHist(undefined, 'delete');
+      }
+      onNodesChange(changes);
+    },
+    [onNodesChange, pushHist, cancelParamSnap],
+  );
 
-  const handleEdgesChange = useCallback((changes: EdgeChangeset<Edge>) => {
-    if (changes.getByType('remove').length) {
-      cancelParamSnap();
-      pushHist();
-    }
-    onEdgesChange(changes);
-  }, [onEdgesChange, pushHist, cancelParamSnap]);
+  const handleEdgesChange = useCallback(
+    (changes: EdgeChangeset<Edge>) => {
+      if (changes.getByType('remove').length) {
+        cancelParamSnap();
+        pushHist(undefined, 'delete link');
+      }
+      onEdgesChange(changes);
+    },
+    [onEdgesChange, pushHist, cancelParamSnap],
+  );
 
   const connected = useMemo(() => new Set(edges.map((e) => `${e.target}.${e.targetHandle}`)), [edges]);
   const setParam = useCallback((id: string, key: string, v: ParamValue) => {
@@ -139,7 +176,7 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
     window.clearTimeout(paramTimer.current);
     paramTimer.current = window.setTimeout(() => {
       paramTimer.current = 0;
-      if (paramSnap.current) pushHist(paramSnap.current);
+      if (paramSnap.current) pushHist(paramSnap.current, 'edit params');
       paramSnap.current = null;
     }, 600);
     setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, params: { ...(n.data as any).params, [key]: v } } } : n)));
@@ -153,7 +190,7 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
   const onConnect = useCallback((c: Connection) => {
     if (!c.source || !c.target || !c.sourceHandle || !c.targetHandle) return;
     cancelParamSnap();
-    pushHist();
+    pushHist(undefined, 'connect');
     setEdges((es) => [
       ...es.filter((e) => !(e.target === c.target && e.targetHandle === c.targetHandle)),
       mkEdge(c.source, c.sourceHandle!, c.target, c.targetHandle!, nodesRef.current),
@@ -171,7 +208,7 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
   const addNode = useCallback((type: string, sx: number, sy: number) => {
     const pos = rf.screenToFlowPosition({ x: sx, y: sy });
     cancelParamSnap();
-    pushHist();
+    pushHist(undefined, `add ${type}`);
     setNodes((ns) => {
       const id = newNodeId(ns.map((n) => n.id), type);
       return [
@@ -186,7 +223,7 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
     const sel = nodesRef.current.filter((n) => n.selected);
     if (!sel.length) return;
     cancelParamSnap();
-    pushHist();
+    pushHist(undefined, 'duplicate');
     const all = new Set(nodesRef.current.map((n) => n.id));
     const map = new Map<string, string>();
     const fresh = sel.map((n) => {
@@ -205,7 +242,7 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
 
   const layout = useCallback(() => {
     cancelParamSnap();
-    pushHist();
+    pushHist(undefined, 'layout');
     const g = autoLayout({ ...emptyGraph(), nodes: toFxNodes(nodesRef.current), edges: toFxEdges(edgesRef.current) });
     const pos = new Map(g.nodes.map((n) => [n.id, n]));
     setNodes((ns) => ns.map((n) => ({ ...n, position: { x: pos.get(n.id)?.x ?? n.position.x, y: pos.get(n.id)?.y ?? n.position.y } })));
@@ -257,6 +294,15 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
     return () => window.removeEventListener('keydown', onKey);
   }, [duplicate, rf, undo, redo]);
 
+  useEffect(() => {
+    if (!histOpen) return;
+    const away = (e: MouseEvent) => {
+      if (e.target instanceof Element && !histwrapRef.current?.contains(e.target)) setHistOpen(false);
+    };
+    document.addEventListener('mousedown', away, true);
+    return () => document.removeEventListener('mousedown', away, true);
+  }, [histOpen]);
+
   return (
     <EditorCtx.Provider value={ctx}>
       <div
@@ -276,7 +322,7 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
           onConnect={onConnect}
           onNodeDragStart={() => {
             cancelParamSnap();
-            pushHist();
+            pushHist(undefined, 'move');
           }}
           isValidConnection={isValid}
           minZoom={0.1}
@@ -297,7 +343,28 @@ function Inner({ initial, onChange }: { initial: FxGraph; onChange: (nodes: Grap
           <Panel position="top-left">
             <div className="gtools">
               <button className="btn" onClick={() => setMenu({ x: 24, y: (wrap.current?.getBoundingClientRect().top ?? 100) + 50 })}>+ node</button>
-              <button className="btn" disabled={!histUi.canUndo} style={{ opacity: histUi.canUndo ? 1 : 0.35 }} title="Ctrl+Z" onClick={undo}>undo</button>
+              <div className="histwrap" ref={histwrapRef}>
+                <button className="btn" disabled={!histUi.canUndo} style={{ opacity: histUi.canUndo ? 1 : 0.35 }} title="Ctrl+Z" onClick={undo}>undo</button>
+                <button
+                  className="btn histbtn"
+                  disabled={!histUi.steps.length}
+                  style={{ opacity: histUi.steps.length ? 1 : 0.35 }}
+                  title="history"
+                  onClick={() => setHistOpen((v) => !v)}
+                >
+                  ▾
+                </button>
+                {histOpen && (
+                  <div className="histpop">
+                    {histUi.steps.map((st, i) => (
+                      <button key={i} className={'hit' + (i === histUi.idx ? ' cur' : '')} onClick={() => jumpTo(i)}>
+                        <span className="hi">{histUi.steps.length - 1 - i}</span>
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button className="btn" disabled={!histUi.canRedo} style={{ opacity: histUi.canRedo ? 1 : 0.35 }} title="Ctrl+Shift+Z" onClick={redo}>redo</button>
               <button className="btn" onClick={layout}>layout</button>
               <button className="btn" onClick={() => rf.fitView({ padding: 0.12, duration: 250 })}>fit</button>
