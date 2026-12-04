@@ -26,7 +26,8 @@ npm run preview    # serve the production build
   and the live HUD (fps, resolution, volume/particle counts, shader compile errors).
 - **Right pane** — the node graph. `SHIFT+A`, double-click or right-click the pane to add nodes,
   drag from ports to connect, `DEL` removes, `CTRL+D` duplicates, `CTRL+Z` / `CTRL+SHIFT+Z` undo /
-  redo, `F` / *fit* fits the view, *layout* auto-arranges the graph.
+  redo (with a step dropdown for jumping to any point in history), `F` / *fit* fits the view,
+  *layout* auto-arranges the graph.
 - **Top bar** — new / open / save / export JSON, render quality, library panel, layout controls.
 - Saved graphs and the current graph autosave to `localStorage` (`fxlab.current`, `fxlab.saved`).
 - `Export` downloads the graph as `*.fx.json`; `open` / the JSON panel accept it back.
@@ -126,7 +127,9 @@ filled in, incompatible/cyclic edges removed.
 - Unit tests (vitest) cover the pure engine utilities — graph normalization, structure signatures,
   uniform slot packing — plus GLSL compile smoke tests: every preset graph and every generator node
   is run through `compileVolume` / `compileParticles` and checked for valid, junk-free output
-  (no WebGL required). Run with `npm test` or `npm run test:watch`.
+  (no WebGL required). Golden file snapshots (`src/engine/__snapshots__/`) pin the exact GLSL each
+  preset compiles to, so unintended shader changes fail CI; regenerate with `npx vitest -u`.
+  Run with `npm test` or `npm run test:watch`.
 - A ready-to-use GitHub Actions workflow lives at `.github/workflows-updates/ci.yml` — copy it to
   `.github/workflows/ci.yml` to run typecheck → lint → tests → build on every PR (kept out of the
   live workflows directory because the automation token used here can't push workflow files).
