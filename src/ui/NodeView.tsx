@@ -6,7 +6,15 @@ import { CheckField, ColorField, NumField, RampField, Row, SelectField, Vec3Fiel
 
 export const PORT_COLOR: Record<string, string> = { float: '#8d8d98', vec3: '#e3a24a', particles: '#4fb3a6' };
 export const CAT_COLOR: Record<string, string> = {
-  Input: '#6d6d78', Math: '#6d6d78', Noise: '#7f98b4', Shape: '#9a8ac0', Space: '#7f98b4', Color: '#c0a060', Pyro: '#ff6a1f', Particles: '#4fb3a6', Output: '#ffffff',
+  Input: '#6d6d78',
+  Math: '#6d6d78',
+  Noise: '#7f98b4',
+  Shape: '#9a8ac0',
+  Space: '#7f98b4',
+  Color: '#c0a060',
+  Pyro: '#ff6a1f',
+  Particles: '#4fb3a6',
+  Output: '#ffffff',
 };
 
 export const EditorCtx = createContext<{ setParam: (id: string, key: string, v: ParamValue) => void; connected: Set<string> }>({
@@ -38,11 +46,22 @@ function NodeView({ id, data, selected }: any) {
       {def.inputs.map((i) => {
         const isC = connected.has(`${id}.${i.id}`);
         const label = i.label ?? i.id;
-        const handle = <Handle className="fxh" type="target" position={Position.Left} id={i.id} style={{ background: PORT_COLOR[i.type] }} />;
+        const handle = (
+          <Handle className="fxh" type="target" position={Position.Left} id={i.id} style={{ background: PORT_COLOR[i.type] }} />
+        );
         const v = (params[i.id] ?? i.def) as any;
         let field: React.ReactNode = null;
         if (!isC && i.type !== 'particles' && !i.auto) {
-          if (i.type === 'float') field = <NumField value={Number(v)} min={i.min} max={i.max} step={i.step ?? (Math.abs(Number(i.def)) >= 100 ? 1 : 0.01)} onChange={set(i.id) as any} />;
+          if (i.type === 'float')
+            field = (
+              <NumField
+                value={Number(v)}
+                min={i.min}
+                max={i.max}
+                step={i.step ?? (Math.abs(Number(i.def)) >= 100 ? 1 : 0.01)}
+                onChange={set(i.id) as any}
+              />
+            );
           else if (i.color) field = <ColorField value={String(v)} onChange={set(i.id) as any} />;
           else field = <Vec3Field value={v as Vec3} onChange={set(i.id) as any} />;
         }
@@ -71,21 +90,49 @@ function NodeView({ id, data, selected }: any) {
         const label = p.label ?? p.id;
         switch (p.kind) {
           case 'float':
-            return <Row key={p.id} label={label}><NumField value={Number(v)} min={p.min} max={p.max} step={p.step} onChange={set(p.id) as any} /></Row>;
+            return (
+              <Row key={p.id} label={label}>
+                <NumField value={Number(v)} min={p.min} max={p.max} step={p.step} onChange={set(p.id) as any} />
+              </Row>
+            );
           case 'int':
-            return <Row key={p.id} label={label}><NumField value={Number(v)} min={p.min} max={p.max} step={1} int onChange={set(p.id) as any} /></Row>;
+            return (
+              <Row key={p.id} label={label}>
+                <NumField value={Number(v)} min={p.min} max={p.max} step={1} int onChange={set(p.id) as any} />
+              </Row>
+            );
           case 'enum':
-            return <Row key={p.id} label={label}><SelectField value={String(v)} options={p.options ?? []} onChange={set(p.id) as any} /></Row>;
+            return (
+              <Row key={p.id} label={label}>
+                <SelectField value={String(v)} options={p.options ?? []} onChange={set(p.id) as any} />
+              </Row>
+            );
           case 'bool':
-            return <Row key={p.id} label={label}><CheckField value={!!v} onChange={set(p.id) as any} /></Row>;
+            return (
+              <Row key={p.id} label={label}>
+                <CheckField value={!!v} onChange={set(p.id) as any} />
+              </Row>
+            );
           case 'color':
-            return <Row key={p.id} label={label}><ColorField value={String(v)} onChange={set(p.id) as any} /></Row>;
+            return (
+              <Row key={p.id} label={label}>
+                <ColorField value={String(v)} onChange={set(p.id) as any} />
+              </Row>
+            );
           case 'vec3':
-            return <Row key={p.id} label={label}><Vec3Field value={v as Vec3} min={p.min} max={p.max} step={p.step} onChange={set(p.id) as any} /></Row>;
+            return (
+              <Row key={p.id} label={label}>
+                <Vec3Field value={v as Vec3} min={p.min} max={p.max} step={p.step} onChange={set(p.id) as any} />
+              </Row>
+            );
           case 'ramp':
             return (
               <div key={p.id}>
-                <div className="row" style={{ height: 16 }}><span className="lbl" style={{ width: 'auto' }}>{label}</span></div>
+                <div className="row" style={{ height: 16 }}>
+                  <span className="lbl" style={{ width: 'auto' }}>
+                    {label}
+                  </span>
+                </div>
                 <RampField value={v as RampStop[]} onChange={set(p.id) as any} />
               </div>
             );

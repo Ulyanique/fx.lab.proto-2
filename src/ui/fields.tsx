@@ -8,15 +8,29 @@ const fmt = (v: number, step: number, int?: boolean) => (int ? String(Math.round
 export function Row({ label, children }: { label?: string; children: ReactNode }) {
   return (
     <div className="row">
-      <span className="lbl" title={label}>{label}</span>
+      <span className="lbl" title={label}>
+        {label}
+      </span>
       <div className="val">{children}</div>
     </div>
   );
 }
 
 export function NumField({
-  value, onChange, min, max, step = 0.01, int,
-}: { value: number; onChange: (v: number) => void; min?: number; max?: number; step?: number; int?: boolean }) {
+  value,
+  onChange,
+  min,
+  max,
+  step = 0.01,
+  int,
+}: {
+  value: number;
+  onChange: (v: number) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+  int?: boolean;
+}) {
   const [edit, setEdit] = useState(false);
   const [txt, setTxt] = useState('');
   const drag = useRef<{ x: number; v: number; moved: boolean; w: number } | null>(null);
@@ -82,7 +96,19 @@ export function NumField({
   );
 }
 
-export function Vec3Field({ value, onChange, min, max, step }: { value: Vec3; onChange: (v: Vec3) => void; min?: number; max?: number; step?: number }) {
+export function Vec3Field({
+  value,
+  onChange,
+  min,
+  max,
+  step,
+}: {
+  value: Vec3;
+  onChange: (v: Vec3) => void;
+  min?: number;
+  max?: number;
+  step?: number;
+}) {
   const v = Array.isArray(value) ? value : [0, 0, 0];
   return (
     <>
@@ -100,7 +126,10 @@ export function Vec3Field({ value, onChange, min, max, step }: { value: Vec3; on
           }}
         />
       ))}
-      <span hidden>{min}{max}</span>
+      <span hidden>
+        {min}
+        {max}
+      </span>
     </>
   );
 }
@@ -109,7 +138,9 @@ export function SelectField({ value, options, onChange }: { value: string; optio
   return (
     <select className="sel nodrag nopan nowheel" value={value} onChange={(e) => onChange(e.target.value)}>
       {options.map((o) => (
-        <option key={o} value={o}>{o}</option>
+        <option key={o} value={o}>
+          {o}
+        </option>
       ))}
     </select>
   );
@@ -132,13 +163,20 @@ export function ColorField({ value, onChange }: { value: string; onChange: (v: s
 }
 
 const mixHex = (a: string, b: string, t: number) => {
-  const pa = parseInt(a.slice(1), 16), pb = parseInt(b.slice(1), 16);
+  const pa = parseInt(a.slice(1), 16),
+    pb = parseInt(b.slice(1), 16);
   const ch = (s: number) => Math.round(((pa >> s) & 255) * (1 - t) + ((pb >> s) & 255) * t);
   return '#' + ((1 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).slice(1);
 };
 
 export function RampField({ value, onChange }: { value: RampStop[]; onChange: (v: RampStop[]) => void }) {
-  const stops = Array.isArray(value) && value.length ? value : ([[0, '#000000'], [1, '#ffffff']] as RampStop[]);
+  const stops =
+    Array.isArray(value) && value.length
+      ? value
+      : ([
+          [0, '#000000'],
+          [1, '#ffffff'],
+        ] as RampStop[]);
   const [sel, setSel] = useState(0);
   const bar = useRef<HTMLDivElement>(null);
   const dragIdx = useRef<number | null>(null);
@@ -163,13 +201,17 @@ export function RampField({ value, onChange }: { value: RampStop[]; onChange: (v
 
   return (
     <div className="ramp nodrag nopan nowheel">
-      <div className="bar" ref={bar} style={{ background: grad }}
+      <div
+        className="bar"
+        ref={bar}
+        style={{ background: grad }}
         onDoubleClick={(e) => {
           const r = bar.current!.getBoundingClientRect();
           const p = clamp((e.clientX - r.left) / r.width, 0, 1);
           let i = stops.findIndex((t) => t[0] > p);
           if (i < 0) i = stops.length;
-          const a = stops[Math.max(0, i - 1)], b = stops[Math.min(stops.length - 1, i)];
+          const a = stops[Math.max(0, i - 1)],
+            b = stops[Math.min(stops.length - 1, i)];
           const t = b[0] > a[0] ? (p - a[0]) / (b[0] - a[0]) : 0;
           const n = [...stops.map((x) => [...x] as RampStop)];
           n.splice(i, 0, [p, mixHex(a[1], b[1], clamp(t, 0, 1))]);
@@ -179,7 +221,10 @@ export function RampField({ value, onChange }: { value: RampStop[]; onChange: (v
       />
       <div className="marks">
         {stops.map((t, i) => (
-          <div key={i} className={'mk ' + (i === s ? 'on' : '')} style={{ left: t[0] * 100 + '%' }}
+          <div
+            key={i}
+            className={'mk ' + (i === s ? 'on' : '')}
+            style={{ left: t[0] * 100 + '%' }}
             onPointerDown={(e) => {
               (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
               dragIdx.current = i;
@@ -197,21 +242,34 @@ export function RampField({ value, onChange }: { value: RampStop[]; onChange: (v
           <input type="color" value={stops[s][1]} onChange={(e) => setStop(s, { col: e.target.value })} />
         </div>
         <NumField value={stops[s][0]} min={0} max={1} step={0.01} onChange={(v) => setStop(s, { pos: v })} />
-        <button className="mini" title="add stop" onClick={() => {
-          const i = Math.min(s + 1, stops.length);
-          const a = stops[s], b = stops[Math.min(stops.length - 1, s + 1)];
-          const n = stops.map((x) => [...x] as RampStop);
-          const pos = b === a ? clamp(a[0] - 0.1, 0, 1) : (a[0] + b[0]) / 2;
-          n.splice(b === a ? s : i, 0, [pos, mixHex(a[1], b[1], 0.5)]);
-          n.sort((x, y) => x[0] - y[0]);
-          onChange(n);
-          setSel(b === a ? s : i);
-        }}>+</button>
-        <button className="mini" title="remove stop" onClick={() => {
-          if (stops.length <= 2) return;
-          onChange(stops.filter((_, i) => i !== s));
-          setSel(Math.max(0, s - 1));
-        }}>−</button>
+        <button
+          className="mini"
+          title="add stop"
+          onClick={() => {
+            const i = Math.min(s + 1, stops.length);
+            const a = stops[s],
+              b = stops[Math.min(stops.length - 1, s + 1)];
+            const n = stops.map((x) => [...x] as RampStop);
+            const pos = b === a ? clamp(a[0] - 0.1, 0, 1) : (a[0] + b[0]) / 2;
+            n.splice(b === a ? s : i, 0, [pos, mixHex(a[1], b[1], 0.5)]);
+            n.sort((x, y) => x[0] - y[0]);
+            onChange(n);
+            setSel(b === a ? s : i);
+          }}
+        >
+          +
+        </button>
+        <button
+          className="mini"
+          title="remove stop"
+          onClick={() => {
+            if (stops.length <= 2) return;
+            onChange(stops.filter((_, i) => i !== s));
+            setSel(Math.max(0, s - 1));
+          }}
+        >
+          −
+        </button>
       </div>
     </div>
   );

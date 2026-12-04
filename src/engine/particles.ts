@@ -38,7 +38,7 @@ function vertex(prog: ParticleProgram, shape: string): string {
   const fnum = (id: string) => c.f(id);
   const spark = shape === 'spark';
   const debris = shape === 'debris';
-  let body = '';
+  let body: string;
   if (spark) {
     body = `
   vec3 tail = p - v * ${fnum('stretch')};
@@ -136,7 +136,8 @@ ${main}
 }
 
 function fragment(shape: string, additive: boolean, lit: string): string {
-  const out = (rgb: string, a: string) => (additive ? `gl_FragColor = vec4((${rgb}) * (${a}), 1.0);` : `gl_FragColor = vec4((${rgb}) * (${a}), ${a});`);
+  const out = (rgb: string, a: string) =>
+    additive ? `gl_FragColor = vec4((${rgb}) * (${a}), 1.0);` : `gl_FragColor = vec4((${rgb}) * (${a}), ${a});`;
   if (shape === 'spark') {
     return /* glsl */ `
 varying vec2 vUv; varying vec4 vCol; varying vec4 vAux;
@@ -231,7 +232,7 @@ export function buildParticles(prog: ParticleProgram, shared: Shared): ParticleI
 
   const vs = vertex(prog, shape);
   const buf = prog.table.makeBuffer();
-  const lit = (Math.max(0, Math.min(1, Number(rp.lit ?? 0.8)))).toFixed(3);
+  const lit = Math.max(0, Math.min(1, Number(rp.lit ?? 0.8))).toFixed(3);
   const mat = new THREE.ShaderMaterial({
     vertexShader: vs,
     fragmentShader: fragment(shape, additive, lit),

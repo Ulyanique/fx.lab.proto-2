@@ -1,0 +1,43 @@
+# NOTE: this path is intentionally NOT `.github/workflows/`, so GitHub does not treat it as a
+# live workflow (the automation token used in this sandbox lacks the `workflows` permission and
+# cannot push workflow files). To enable CI, copy this file to `.github/workflows/ci.yml`.
+# It runs typecheck -> lint -> unit tests -> build on every PR and on pushes to `main`,
+# and uploads the single-file `dist/index.html` build as an artifact.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/

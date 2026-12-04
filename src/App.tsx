@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ErrorBoundary from './ui/ErrorBoundary';
 import GraphEditor from './ui/GraphEditor';
 import Viewport from './ui/Viewport';
 import { PRESETS } from './engine/presets';
 import { normalizeGraph } from './engine/graphUtil';
-import type { FxEngine } from './engine/engine';
+import { decodeFxShare, encodeFxShare } from './engine/share';
+import type { FxEngine, RecordingState } from './engine/engine';
 import type { FxGraph, GraphEdge, GraphNode } from './engine/types';
 
 const LS_CUR = 'fxlab.current';
@@ -60,7 +62,7 @@ function blankGraph(): FxGraph {
 
 export default function App() {
   const qs = useMemo(() => new URLSearchParams(location.search), []);
-  const first = useMemo(loadInitial, []);
+  const first = useMemo(() => loadInitial(), []);
   const [initial, setInitial] = useState<FxGraph>(first.g);
   const [loadId, setLoadId] = useState(0);
   const [active, setActive] = useState<string | null>(first.active);
@@ -75,31 +77,72 @@ export default function App() {
   const [jsonText, setJsonText] = useState('');
   const [jsonDirty, setJsonDirty] = useState(false);
   const [jsonErr, setJsonErr] = useState('');
-  const [saved, setSaved] = useState<FxGraph[]>(readSaved);
+  const [saved, setSaved] = useState<FxGraph[]>(() => readSaved());
   const [toast, setToast] = useState('');
+  const [rec, setRec] = useState<RecordingState>({ recording: false, ms: 0 });
   const engRef = useRef<FxEngine | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
   const splitRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const fx = useMemo<FxGraph>(
-    () => ({ format: 'fxlab', version: 1, name: meta.name, duration: meta.duration, loop: meta.loop, nodes: parts.nodes, edges: parts.edges }),
+    () => ({
+      format: 'fxlab',
+      version: 1,
+      name: meta.name,
+      duration: meta.duration,
+      loop: meta.loop,
+      nodes: parts.nodes,
+      edges: parts.edges,
+    }),
     [meta, parts],
   );
   const withCam = useCallback((g: FxGraph): FxGraph => ({ ...g, camera: engRef.current?.getCamera() ?? g.camera }), []);
   const notify = useCallback((m: string) => {
     setToast(m);
-    setTimeout(() => setToast(''), 1500);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(''), 1500);
   }, []);
 
-  const onEngine = useCallback((e: FxEngine) => {
-    engRef.current = e;
-    if (first.g.camera) e.setCamera(first.g.camera);
-    const t = qs.get('t');
-    if (t) {
-      e.seek(Number(t));
-      e.setPlaying(false);
-    }
-  }, [first, qs]);
+  const download = (name: string, href: string) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = name;
+    a.click();
+  };
+
+  // the recording finished callback reads the graph name without re-binding to the engine
+  const nameRef = useRef(meta.name);
+  useEffect(() => {
+    nameRef.current = meta.name;
+  }, [meta.name]);
+  const onRec = useCallback(
+    (s: RecordingState) => {
+      setRec(s);
+      if (s.blob) {
+        const base = nameRef.current.replace(/\s+/g, '_').toLowerCase() || 'fxlab';
+        const url = URL.createObjectURL(s.blob);
+        download(`${base}.webm`, url);
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        notify('rendered webm');
+      }
+    },
+    [notify],
+  );
+
+  const onEngine = useCallback(
+    (e: FxEngine) => {
+      engRef.current = e;
+      e.onRecording = onRec;
+      if (first.g.camera) e.setCamera(first.g.camera);
+      const t = qs.get('t');
+      if (t) {
+        e.seek(Number(t));
+        e.setPlaying(false);
+      }
+    },
+    [first, qs, onRec],
+  );
 
   const onGraphChange = useCallback((nodes: GraphNode[], edges: GraphEdge[]) => setParts({ nodes, edges }), []);
 
@@ -118,6 +161,29 @@ export default function App() {
     }
   }, []);
 
+  // open a shared graph from the URL hash (#fx=…) — on load and whenever the hash changes
+  const loadHash = useCallback(
+    (quiet: boolean) => {
+      const m = /#fx=([A-Za-z0-9_-]+)/.exec(location.hash);
+      if (!m) return;
+      decodeFxShare(m[1])
+        .then((raw) => {
+          const g = normalizeGraph(raw);
+          if (!g.nodes.length) throw new Error('empty');
+          load(g, null);
+          if (!quiet) notify('loaded shared graph');
+        })
+        .catch(() => notify('bad share link'));
+    },
+    [load, notify],
+  );
+  useEffect(() => {
+    loadHash(false);
+    const onHash = () => loadHash(false);
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [loadHash]);
+
   // autosave
   useEffect(() => {
     const t = setTimeout(() => {
@@ -130,8 +196,9 @@ export default function App() {
     return () => clearTimeout(t);
   }, [fx, withCam]);
 
-  // json panel sync
+  // json panel sync — keeps the editable draft in step with the graph until the user edits it
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (jsonOpen && !jsonDirty) setJsonText(fmtJson(withCam(fx)));
   }, [fx, jsonOpen, jsonDirty, withCam]);
 
@@ -168,18 +235,85 @@ export default function App() {
       notify('storage full');
     }
   };
-  const download = (name: string, href: string) => {
-    const a = document.createElement('a');
-    a.href = href;
-    a.download = name;
-    a.click();
-  };
   const exportJson = () => {
     const blob = new Blob([fmtJson(withCam(fx))], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     download(`${fx.name.replace(/\s+/g, '_').toLowerCase()}.fx.json`, url);
     setTimeout(() => URL.revokeObjectURL(url), 2000);
   };
+  const share = useCallback(async () => {
+    const payload = await encodeFxShare(withCam(fx));
+    history.replaceState(null, '', `#fx=${payload}`);
+    const url = location.href;
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(url);
+      notify('share link copied');
+    } else {
+      notify('share link in address bar');
+    }
+  }, [withCam, fx, notify]);
+
+  // drag & drop: .fx.json files and share links onto the window
+  const [dragOver, setDragOver] = useState(false);
+  const onDropFile = useCallback(
+    (e: DragEvent) => {
+      e.preventDefault();
+      setDragOver(false);
+      const f = e.dataTransfer?.files?.[0];
+      if (f) {
+        if (!/\.json$/i.test(f.name) && f.type !== 'application/json') {
+          notify('drop a .fx.json file');
+          return;
+        }
+        f.text()
+          .then((t) => {
+            const g = normalizeGraph(JSON.parse(t));
+            if (!g.nodes.length) throw new Error('empty');
+            load(g, null);
+            notify('loaded ' + g.name);
+          })
+          .catch(() => notify('invalid json'));
+        return;
+      }
+      const text = e.dataTransfer?.getData('text/plain') ?? '';
+      const m = /#fx=([A-Za-z0-9_-]+)/.exec(text);
+      if (!m) return;
+      decodeFxShare(m[1])
+        .then((raw) => {
+          const g = normalizeGraph(raw);
+          if (!g.nodes.length) throw new Error('empty');
+          load(g, null);
+          notify('loaded shared graph');
+        })
+        .catch(() => notify('bad share link'));
+    },
+    [load, notify],
+  );
+  useEffect(() => {
+    const over = (e: DragEvent) => {
+      const types = e.dataTransfer ? Array.from(e.dataTransfer.types) : [];
+      if (types.includes('Files') || types.includes('text/plain') || types.includes('text/uri-list')) {
+        e.preventDefault();
+        setDragOver(true);
+      }
+    };
+    const leave = (e: DragEvent) => {
+      if (!e.relatedTarget) setDragOver(false);
+    };
+    const drop = (e: DragEvent) => {
+      if (e.defaultPrevented) return;
+      void onDropFile(e);
+    };
+    window.addEventListener('dragover', over);
+    window.addEventListener('dragleave', leave);
+    window.addEventListener('drop', drop);
+    return () => {
+      window.removeEventListener('dragover', over);
+      window.removeEventListener('dragleave', leave);
+      window.removeEventListener('drop', drop);
+    };
+  }, [onDropFile]);
+
   const openFile = (f: File) => {
     f.text().then((t) => {
       try {
@@ -220,33 +354,93 @@ export default function App() {
 
   const tools = (
     <>
-      <button className="btn" onClick={() => engRef.current && download(`${fx.name.replace(/\s+/g, '_')}.png`, engRef.current.snapshot())}>png</button>
-      <button className={'btn ' + (jsonOpen ? 'on' : '')} onClick={() => setJsonOpen((v) => !v)}>json</button>
+      <button
+        className={'btn rec' + (rec.recording ? ' on' : '')}
+        title={fx.duration > 0 ? 'record one loop to webm' : 'record to webm — click again to stop'}
+        onClick={() => {
+          const e = engRef.current;
+          if (!e) return;
+          if (e.recording) e.stopRecording();
+          else if (!e.startRecording(fx.duration > 0 ? fx.duration : 0)) notify('recording unsupported in this browser');
+        }}
+      >
+        {rec.recording ? `● ${(rec.ms / 1000).toFixed(1)}s` : 'rec'}
+      </button>
+      <button className="btn" onClick={() => engRef.current && download(`${fx.name.replace(/\s+/g, '_')}.png`, engRef.current.snapshot())}>
+        png
+      </button>
+      <button className={'btn ' + (jsonOpen ? 'on' : '')} onClick={() => setJsonOpen((v) => !v)}>
+        json
+      </button>
     </>
   );
 
   return (
     <div className="app">
       <div className="topbar">
-        <div className="brand"><i />FXLAB</div>
-        <input className="nameinput" value={meta.name} spellCheck={false} onChange={(e) => setMeta((m) => ({ ...m, name: e.target.value }))} />
+        <div className="brand">
+          <i />
+          FXLAB
+        </div>
+        <input
+          className="nameinput"
+          value={meta.name}
+          spellCheck={false}
+          onChange={(e) => setMeta((m) => ({ ...m, name: e.target.value }))}
+        />
         <div className="sep" />
-        <button className="btn" onClick={() => load(blankGraph(), null)}>new</button>
-        <button className="btn" onClick={() => fileRef.current?.click()}>open</button>
-        <button className="btn" onClick={save}>save</button>
-        <button className="btn" onClick={exportJson}>export</button>
-        <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) openFile(f); e.target.value = ''; }} />
+        <button className="btn" onClick={() => load(blankGraph(), null)}>
+          new
+        </button>
+        <button className="btn" onClick={() => fileRef.current?.click()}>
+          open
+        </button>
+        <button className="btn" onClick={save}>
+          save
+        </button>
+        <button className="btn" onClick={exportJson}>
+          export
+        </button>
+        <button className="btn" title="copy a URL with the graph compressed into the hash" onClick={() => void share()}>
+          share
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) openFile(f);
+            e.target.value = '';
+          }}
+        />
         <div className="spacer" />
-        <span style={{ color: 'var(--dim)', letterSpacing: '0.12em', fontSize: 10, textTransform: 'uppercase', marginRight: 6 }}>render</span>
-        <select className="btn" style={{ background: 'transparent' }} value={quality} onChange={(e) => setQuality(parseFloat(e.target.value))}>
+        <span style={{ color: 'var(--dim)', letterSpacing: '0.12em', fontSize: 10, textTransform: 'uppercase', marginRight: 6 }}>
+          render
+        </span>
+        <select
+          className="btn"
+          style={{ background: 'transparent' }}
+          value={quality}
+          onChange={(e) => setQuality(parseFloat(e.target.value))}
+        >
           {[0.4, 0.6, 0.8, 1].map((q) => (
-            <option key={q} value={q} style={{ background: '#101014' }}>{Math.round(q * 100)}%</option>
+            <option key={q} value={q} style={{ background: '#101014' }}>
+              {Math.round(q * 100)}%
+            </option>
           ))}
         </select>
         <div className="sep" />
-        <button className={'btn ' + (showLib ? 'on' : '')} onClick={() => setShowLib((v) => !v)}>library</button>
-        <button className={'btn ' + (showGraph ? 'on' : '')} title="Tab" onClick={() => setShowGraph((v) => !v)}>graph</button>
-        <button className="btn" title="swap layout" onClick={() => setDir((d) => (d === 'col' ? 'row' : 'col'))}>{dir === 'col' ? '▤' : '▥'}</button>
+        <button className={'btn ' + (showLib ? 'on' : '')} onClick={() => setShowLib((v) => !v)}>
+          library
+        </button>
+        <button className={'btn ' + (showGraph ? 'on' : '')} title="Tab" onClick={() => setShowGraph((v) => !v)}>
+          graph
+        </button>
+        <button className="btn" title="swap layout" onClick={() => setDir((d) => (d === 'col' ? 'row' : 'col'))}>
+          {dir === 'col' ? '▤' : '▥'}
+        </button>
       </div>
 
       <div className="main-wrap">
@@ -259,10 +453,16 @@ export default function App() {
                 <small>{p.tag}</small>
               </button>
             ))}
-            <h4>Saved <span>{saved.length}</span></h4>
+            <h4>
+              Saved <span>{saved.length}</span>
+            </h4>
             {saved.length === 0 && <div style={{ padding: '2px 12px', color: 'var(--dim)' }}>—</div>}
             {saved.map((s) => (
-              <button key={s.name} className={'lib-item' + (active === 'saved:' + s.name ? ' act' : '')} onClick={() => load(normalizeGraph(s), 'saved:' + s.name)}>
+              <button
+                key={s.name}
+                className={'lib-item' + (active === 'saved:' + s.name ? ' act' : '')}
+                onClick={() => load(normalizeGraph(s), 'saved:' + s.name)}
+              >
                 {s.name}
                 <small>{s.nodes.length} nodes</small>
                 <span
@@ -273,13 +473,18 @@ export default function App() {
                     localStorage.setItem(LS_SAVED, JSON.stringify(list));
                     setSaved(list);
                   }}
-                >×</span>
+                >
+                  ×
+                </span>
               </button>
             ))}
             <div className="lib-foot">
-              <kbd>space</kbd> play / pause<br />
-              <kbd>r</kbd> restart · <kbd>tab</kbd> graph<br />
-              <kbd>shift+a</kbd> add node<br />
+              <kbd>space</kbd> play / pause
+              <br />
+              <kbd>r</kbd> restart · <kbd>tab</kbd> graph
+              <br />
+              <kbd>shift+a</kbd> add node
+              <br />
               drag: orbit · wheel: zoom · rmb: pan
             </div>
           </div>
@@ -287,42 +492,63 @@ export default function App() {
 
         <div className="split" ref={splitRef} style={{ flexDirection: dir === 'col' ? 'column' : 'row' }}>
           <div className="pane" style={{ flex: showGraph ? `0 0 ${split * 100}%` : '1 1 auto' }}>
-            <Viewport
-              fx={fx}
-              quality={quality}
-              onEngine={onEngine}
-              tools={tools}
-              onDuration={(d) => setMeta((m) => ({ ...m, duration: d }))}
-              onLoop={(l) => setMeta((m) => ({ ...m, loop: l }))}
-            >
-              {jsonOpen && (
-                <div className="jsonpanel">
-                  <header>
-                    <span style={{ flex: 1 }}>effect.json</span>
-                    <button className="btn" onClick={() => { navigator.clipboard?.writeText(jsonText); notify('copied'); }}>copy</button>
-                    <button className="btn" disabled={!jsonDirty} style={{ opacity: jsonDirty ? 1 : 0.35 }} onClick={applyJson}>apply</button>
-                    <button className="btn" onClick={() => setJsonOpen(false)}>×</button>
-                  </header>
-                  <textarea
-                    spellCheck={false}
-                    value={jsonText}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    onChange={(e) => {
-                      setJsonText(e.target.value);
-                      setJsonDirty(true);
-                    }}
-                  />
-                  {jsonErr && <div className="msg">{jsonErr}</div>}
-                </div>
-              )}
-            </Viewport>
+            <ErrorBoundary label="viewport">
+              <Viewport
+                fx={fx}
+                quality={quality}
+                onEngine={onEngine}
+                tools={tools}
+                onDuration={(d) => setMeta((m) => ({ ...m, duration: d }))}
+                onLoop={(l) => setMeta((m) => ({ ...m, loop: l }))}
+              >
+                {jsonOpen && (
+                  <div className="jsonpanel">
+                    <header>
+                      <span style={{ flex: 1 }}>effect.json</span>
+                      <button
+                        className="btn"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(jsonText);
+                          notify('copied');
+                        }}
+                      >
+                        copy
+                      </button>
+                      <button className="btn" disabled={!jsonDirty} style={{ opacity: jsonDirty ? 1 : 0.35 }} onClick={applyJson}>
+                        apply
+                      </button>
+                      <button className="btn" onClick={() => setJsonOpen(false)}>
+                        ×
+                      </button>
+                    </header>
+                    <textarea
+                      spellCheck={false}
+                      value={jsonText}
+                      onKeyDown={(e) => e.stopPropagation()}
+                      onChange={(e) => {
+                        setJsonText(e.target.value);
+                        setJsonDirty(true);
+                      }}
+                    />
+                    {jsonErr && <div className="msg">{jsonErr}</div>}
+                  </div>
+                )}
+              </Viewport>
+            </ErrorBoundary>
           </div>
           {showGraph && <div className={'divider ' + dir} onPointerDown={dividerDown} />}
           <div className="pane" style={{ flex: 1, display: showGraph ? 'block' : 'none', background: 'var(--bg)' }}>
-            <GraphEditor key={loadId} initial={initial} onChange={onGraphChange} />
+            <ErrorBoundary label="graph editor">
+              <GraphEditor key={loadId} initial={initial} onChange={onGraphChange} />
+            </ErrorBoundary>
           </div>
         </div>
       </div>
+      {dragOver && (
+        <div className="dropzone">
+          <div>drop a .fx.json file or a share link</div>
+        </div>
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

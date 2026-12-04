@@ -162,7 +162,11 @@ export function autoLayout(g: FxGraph): FxGraph {
     while (st.length) {
       const x = st.pop()!;
       comp.push(x);
-      for (const y of adj.get(x)!) if (!seen.has(y)) { seen.add(y); st.push(y); }
+      for (const y of adj.get(x)!)
+        if (!seen.has(y)) {
+          seen.add(y);
+          st.push(y);
+        }
     }
     if (comp.length === 1) loose.push(comp[0]);
     else comps.push(ids.filter((i) => comp.includes(i)));
