@@ -1,4 +1,4 @@
-import type { GNode, Graph, NodeDef, ParamDef, ParamValue, RampStop } from './types';
+import type { GLink, GNode, Graph, NodeDef, ParamDef, ParamValue, RampStop } from './types';
 
 type Extra = Partial<ParamDef>;
 const F = (key: string, label: string, def: number, min?: number, max?: number, step = 0.01, o: Extra = {}): ParamDef => ({
@@ -162,19 +162,86 @@ export function visibleParams(def: NodeDef, params: Record<string, ParamValue>):
   return def.params.filter((p) => !p.when || p.when.in.includes(String(params[p.when.key] ?? defaultParams(def.type)[p.when.key])));
 }
 
-/** Fill in missing params and drop unknown nodes — makes imported JSON safe. */
-export function normalizeGraph(g: any): Graph {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function finite(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function normalizeParam(value: unknown, p: ParamDef): ParamValue {
+  switch (p.type) {
+    case 'float': return Math.max(p.min ?? -Infinity, Math.min(p.max ?? Infinity, finite(value, p.def as number)));
+    case 'bool': return typeof value === 'boolean' ? value : p.def;
+    case 'select': return typeof value === 'string' && p.options?.includes(value) ? value : p.def;
+    case 'color': return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value : p.def;
+    case 'ramp': {
+      const stops = Array.isArray(value) ? value.filter((s): s is RampStop =>
+        isRecord(s) && typeof s.p === 'number' && Number.isFinite(s.p) &&
+        typeof s.c === 'string' && /^#[0-9a-f]{6}$/i.test(s.c),
+      ).map((s) => ({ p: Math.max(0, Math.min(1, s.p)), c: s.c })).sort((a, b) => a.p - b.p) : [];
+      return stops.length >= 2 ? stops : (p.def as RampStop[]).map((s) => ({ ...s }));
+    }
+  }
+}
+
+/** Shared by import and interactive wiring: types, cardinality and DAG invariant. */
+export function canConnect(g: Graph, from: string, to: string, port: string): boolean {
+  if (from === to) return false;
+  const source = g.nodes.find((n) => n.id === from);
+  const target = g.nodes.find((n) => n.id === to);
+  if (!source || !target) return false;
+  const a = Object.hasOwn(DEFS, source.type) ? DEFS[source.type] : undefined;
+  const b = Object.hasOwn(DEFS, target.type) ? DEFS[target.type] : undefined;
+  if (!a?.out || !b) return false;
+  const input = port === 'in' ? b.in?.type : b.params.find((p) => p.key === port && isFloatSocket(p)) && 'float';
+  if (input !== a.out) return false;
+  if (g.links.some((l) => l.from === from && l.to === to && l.port === port)) return false;
+  const seen = new Set<string>();
+  const stack = [from];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (id === to) return false;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const l of g.links) if (l.to === id) stack.push(l.from);
+  }
+  return true;
+}
+
+/** Validate the envelope, repair known nodes, and drop invalid or cyclic links. */
+export function normalizeGraph(value: unknown): Graph {
+  if (!isRecord(value) || !Array.isArray(value.nodes) || !Array.isArray(value.links)) {
+    throw new Error('Effect must contain nodes and links arrays');
+  }
+  if (value.version !== undefined && value.version !== 1) throw new Error('Unsupported effect version');
   const nodes: GNode[] = [];
-  for (const n of g?.nodes ?? []) {
-    if (!DEFS[n.type]) continue;
+  const ids = new Set<string>();
+  for (const n of value.nodes) {
+    if (!isRecord(n) || typeof n.type !== 'string' || !Object.hasOwn(DEFS, n.type)) continue;
+    if (typeof n.id !== 'string' || !n.id || n.id.includes('|') || ids.has(n.id)) continue;
+    ids.add(n.id);
+    const params = isRecord(n.params) ? n.params : {};
     nodes.push({
-      id: String(n.id), type: n.type, x: Number(n.x) || 0, y: Number(n.y) || 0,
-      params: { ...defaultParams(n.type), ...(n.params ?? {}) }, collapsed: !!n.collapsed,
+      id: n.id, type: n.type, x: finite(n.x, 0), y: finite(n.y, 0),
+      params: Object.fromEntries(DEFS[n.type].params.map((p) => [p.key, normalizeParam(params[p.key], p)])),
+      collapsed: n.collapsed === true,
     });
   }
-  const ids = new Set(nodes.map((n) => n.id));
-  const links = (g?.links ?? [])
-    .filter((l: any) => ids.has(l.from) && ids.has(l.to))
-    .map((l: any, i: number) => ({ id: String(l.id ?? 'l' + i), from: String(l.from), to: String(l.to), port: String(l.port ?? 'in') }));
-  return { version: 1, name: String(g?.name ?? 'Untitled'), nodes, links };
+  const graph: Graph = { version: 1, name: typeof value.name === 'string' ? value.name : 'Untitled', nodes, links: [] };
+  const linkIds = new Set<string>();
+  for (const [i, l] of value.links.entries()) {
+    if (!isRecord(l) || typeof l.from !== 'string' || typeof l.to !== 'string') continue;
+    const port = typeof l.port === 'string' ? l.port : 'in';
+    if (!canConnect(graph, l.from, l.to, port)) continue;
+    const target = nodes.find((n) => n.id === l.to)!;
+    if (!(port === 'in' && DEFS[target.type].in?.multi) && graph.links.some((k) => k.to === l.to && k.port === port)) continue;
+    let id = typeof l.id === 'string' && l.id ? l.id : 'l' + i;
+    while (linkIds.has(id)) id += '_';
+    linkIds.add(id);
+    const link: GLink = { id, from: l.from, to: l.to, port };
+    graph.links.push(link);
+  }
+  return graph;
 }
