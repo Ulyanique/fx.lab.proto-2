@@ -86,7 +86,7 @@ function NodeView({ node, lay, selected, linkedPorts, outLinked, onHeadDown, onS
   const { setParam, snapshot, toggleCollapse } = useStore.getState();
   const sub = subtitle(node);
   return (
-    <div className={'fx-node' + (selected ? ' sel' : '')} style={{ left: node.x, top: node.y, width: W, height: lay.h }}>
+    <div onPointerDown={(e) => e.stopPropagation()} className={'fx-node' + (selected ? ' sel' : '')} style={{ left: node.x, top: node.y, width: W, height: lay.h }}>
       <div className="fx-head" onPointerDown={(e) => onHeadDown(e, node.id)} onDoubleClick={() => toggleCollapse(node.id)}>
         <i className="fx-cat" style={{ background: CAT_COLOR[def.cat] }} />
         <button className="fx-chev" onPointerDown={(e) => e.stopPropagation()} onClick={() => toggleCollapse(node.id)}>{node.collapsed ? '▸' : '▾'}</button>

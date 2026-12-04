@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { DEFS, defaultParams, normalizeGraph } from './engine/defs';
+import { DEFS, canConnect, defaultParams, normalizeGraph } from './engine/defs';
 import { PRESETS, clone } from './engine/presets';
 import type { GNode, Graph, ParamValue } from './engine/types';
 
@@ -20,25 +20,20 @@ function loadInitial(): Graph {
 function loadLib(): Record<string, Graph> {
   try {
     const s = localStorage.getItem(LS_LIB);
-    if (s) return JSON.parse(s);
+    if (s) {
+      const value: unknown = JSON.parse(s);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+      const entries: [string, Graph][] = [];
+      for (const [name, graph] of Object.entries(value)) {
+        try { entries.push([name, normalizeGraph(graph)]); } catch { /* skip damaged entries */ }
+      }
+      return Object.fromEntries(entries);
+    }
   } catch { /* ignore */ }
   return {};
 }
 
 const uid = () => 'n' + Math.random().toString(36).slice(2, 8);
-
-function upstreamReaches(g: Graph, start: string, target: string): boolean {
-  const seen = new Set<string>();
-  const stack = [start];
-  while (stack.length) {
-    const c = stack.pop()!;
-    if (c === target) return true;
-    if (seen.has(c)) continue;
-    seen.add(c);
-    for (const l of g.links) if (l.to === c) stack.push(l.from);
-  }
-  return false;
-}
 
 interface Store {
   graph: Graph;
@@ -52,7 +47,7 @@ interface Store {
   snapshot: () => void;
   undo: () => void;
   redo: () => void;
-  loadGraph: (g: Graph) => void;
+  loadGraph: (g: unknown) => void;
   rename: (name: string) => void;
   addNode: (type: string, x: number, y: number) => string;
   removeNodes: (ids: string[]) => void;
@@ -154,8 +149,7 @@ export const useStore = create<Store>((set, get) => ({
   select: (ids) => set({ selected: ids }),
   connect: (from, to, port) => {
     const g = get().graph;
-    if (from === to) return false;
-    if (upstreamReaches(g, from, to)) return false;
+    if (!canConnect(g, from, to, port)) return false;
     const toNode = g.nodes.find((n) => n.id === to);
     if (!toNode) return false;
     const multi = DEFS[toNode.type]?.in?.multi && port === 'in';
@@ -181,13 +175,13 @@ export const useStore = create<Store>((set, get) => ({
   saveToLibrary: () => {
     const s = get();
     const lib = { ...s.library, [s.graph.name || 'Untitled']: clone(s.graph) };
-    localStorage.setItem(LS_LIB, JSON.stringify(lib));
+    try { localStorage.setItem(LS_LIB, JSON.stringify(lib)); } catch { /* keep the in-memory library usable */ }
     set({ library: lib });
   },
   deleteFromLibrary: (name) => {
     const lib = { ...get().library };
     delete lib[name];
-    localStorage.setItem(LS_LIB, JSON.stringify(lib));
+    try { localStorage.setItem(LS_LIB, JSON.stringify(lib)); } catch { /* keep the in-memory library usable */ }
     set({ library: lib });
   },
   fit: () => set((s) => ({ fitTick: s.fitTick + 1 })),

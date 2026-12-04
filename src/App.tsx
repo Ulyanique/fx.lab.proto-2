@@ -20,7 +20,7 @@ function JsonModal({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState('');
   return (
     <div className="fx-modal" onPointerDown={onClose}>
-      <div className="fx-modal-box" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="fx-modal-box" role="dialog" aria-modal="true" aria-label="Effect JSON" onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }} onPointerDown={(e) => e.stopPropagation()}>
         <div className="fx-modal-head">
           <span>EFFECT JSON</span>
           <span className="fx-err">{err}</span>
@@ -31,13 +31,13 @@ function JsonModal({ onClose }: { onClose: () => void }) {
                 useStore.getState().loadGraph(JSON.parse(text));
                 onClose();
               } catch (e) {
-                setErr('invalid JSON');
+                setErr(e instanceof Error ? e.message : 'Invalid effect');
               }
             }}
           >APPLY</button>
           <button onClick={onClose}>✕</button>
         </div>
-        <textarea value={text} spellCheck={false} onChange={(e) => { setText(e.target.value); setErr(''); }} />
+        <textarea aria-label="Effect graph JSON" autoFocus value={text} spellCheck={false} onChange={(e) => { setText(e.target.value); setErr(''); }} />
       </div>
     </div>
   );
@@ -81,9 +81,10 @@ export default function App() {
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#070707] text-[#bdbdbd]">
       <header className="fx-top">
         <span className="fx-logo">FXLAB</span>
-        <input className="fx-name" value={graph.name} spellCheck={false} onChange={(e) => useStore.getState().rename(e.target.value)} />
+        <input className="fx-name" aria-label="Effect name" value={graph.name} spellCheck={false} onChange={(e) => useStore.getState().rename(e.target.value)} />
         <select
           className="fx-presets"
+          aria-label="Load preset"
           value=""
           onChange={(e) => {
             const v = e.target.value;

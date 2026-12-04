@@ -478,6 +478,8 @@ export class Stage {
     if (this.fpsAcc > 0.5) { runtime.fps = this.fpsN / this.fpsAcc; this.fpsAcc = 0; this.fpsN = 0; }
 
     const ev = this.ev;
+    runtime.counts.clear();
+    runtime.values.clear();
     ev.frame(this.t);
     if (this.dirty) this.compile();
 
@@ -513,7 +515,15 @@ export class Stage {
     this.ro.disconnect();
     this.layers.forEach((l) => l.dispose());
     this.controls.dispose();
+    this.ground.geometry.dispose();
+    this.groundMat.dispose();
+    this.groundTex.forEach((texture) => texture.dispose());
+    (this.shared.uNoise.value as THREE.Texture).dispose();
+    for (const pass of this.composer.passes) pass.dispose();
     this.composer.dispose();
+    runtime.counts.clear();
+    runtime.values.clear();
+    runtime.fps = runtime.total = runtime.time = 0;
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();

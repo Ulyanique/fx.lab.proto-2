@@ -95,3 +95,15 @@ button { font: inherit; cursor: pointer; }
 .fx-modal-head button:hover { color: #fff; }
 .fx-err { margin-left: auto; color: #e5534b; }
 .fx-modal textarea { flex: 1; resize: none; padding: 12px 14px; background: transparent; border: 0; outline: none; color: #b5b5b5; font: inherit; font-size: 10.5px; line-height: 1.5; }
+
+/* Native inputs retain keyboard editing and share the compact node geometry. */
+.fx-number { width: 84px; height: 18px; background: transparent; border: 0; color: #d8d8d8; font: inherit; text-align: right; }
+.fx-number:disabled { color: #6e9bff; opacity: .7; }
+.fx-ramp-position { width: 110px; height: 12px; accent-color: #999; }
+.fx-stop { padding: 0; border: 0; }
+.fx-preview-error { position: absolute; inset: 25% 10% auto; color: #ccc; line-height: 1.7; }
+:focus-visible { outline: 1px solid #6e9bff !important; outline-offset: 2px; }
+@media (max-width: 1100px) {
+  .fx-top { overflow-x: auto; }
+  .fx-top > * { flex-shrink: 0; }
+}
